@@ -1,0 +1,50 @@
+Stratagem lookup adapted from Pixel Tactical HUD v1.2.5.
+Two supplemental icons are rasterized community SVGs from the same release.
+Icon source: https://github.com/nvigneux/Helldivers-2-Stratagems-icons-svg
+Call-in sequence source credited by Pixel Tactical HUD: k33bs / Helldivers-2-Stratagem-JSON-Generator.
+
+像素蓝白/粉白多功能HUD v1.0 (Pixel Tactical HUD v1.0)
+开源许可与上游署名声明 / License & Attribution Notice
+
+本模组完全免费分发，禁止任何形式的倒卖、付费墙、会员专享或商业打包。
+This mod is distributed completely free of charge. Selling, paywalling, or
+placing any version of this mod behind a subscription is strictly prohibited.
+
+上游致谢 / Upstream Credits:
+- Based on NarrowHUD by luka189
+  (武器模式网络字段语义与种子数据来源 / Weapon fire-mode decoding & field seeds)
+- Based on Blast & Trajectory Markers 1.2.6 by mctimel
+  (3D 武器/投掷物弹道物理与战场战备/炮火落点预测核心，详见 licenses/BTM-1.2.6-README.txt)
+- Built upon the DS2 Combat HUD floating pixel HUD framework
+  (悬浮像素战术 HUD 基础框架与图标管线)
+- Fusion Pixel Font (SIL Open Font License, see licenses/fusion-pixel/)
+- Grenade vector silhouettes sourced from Helldivers Wiki (CC BY-NC-SA)
+- Stratagem SVG icons from nvigneux/Helldivers-2-Stratagems-icons-svg
+
+本模组完全遵守下方 NarrowHUD 许可证第 1、2、3 条。NarrowHUD 许可全文照录如下：
+This mod complies in full with conditions 1, 2, and 3 of the NarrowHUD license
+reproduced verbatim below:
+
+=========================================================================
+
+NarrowHUD
+Copyright (c) 2026 luka189
+
+Permission is granted, free of charge, to anyone who gets a copy of this mod and its source code, to use, copy,
+modify, merge, publish, distribute, reupload, translate and build on it, in whole or in part, for any purpose, on these
+conditions:
+
+1. No selling. You may not sell this mod or anything made from it, or put it (or a version of it) behind a
+   paywall, subscription, early access or members-only release (Patreon and the like): it stays free for everyone.
+   Donations, and mod-site reward programmes such as Nexus Mods' Donation Points, are fine.
+
+2. Credit. Keep a line crediting the original, such as "Based on NarrowHUD by luka189", in what you share.
+
+3. This notice. Keep this license with the code you share, in full or in part.
+
+The mod is given as it is, without any warranty. Its author is not liable for anything that comes from using it,
+including a crashed game or a lost mission.
+
+Helldivers 2 is a trademark of its respective owners. NarrowHUD is an unofficial fan mod, not affiliated with or
+endorsed by Arrowhead Game Studios or Sony Interactive Entertainment. It runs on Chef Shared Loader by Th3chef, which
+has its own license and is not part of this mod.
