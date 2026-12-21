@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-lua51:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Lua 5.1 runtime (lupa)
+        run: python -m pip install --upgrade pip && pip install lupa
+
+      - name: Python syntax check
+        run: python -m py_compile *.py "For Modder"/*.py
+
+      - name: Lua 5.1 syntax & constraint checks
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          from lupa.lua51 import LuaRuntime
+
+          lua = LuaRuntime()
+          src_files = sorted(Path("src").glob("*.lua")) + [Path("verify_hud.lua"), Path("replay.lua")]
+          forbidden = re.compile(r"\b(require\s*\(?\s*['\"]ffi['\"]|require\s*\(?\s*['\"]bit['\"]|jit\.)")
+          for path in src_files:
+              text = path.read_text(encoding="utf-8")
+              ok, err = lua.eval("function(s, n) local f, e = loadstring(s, n) return f ~= nil, e end")(text, str(path))
+              if not ok:
+                  raise SystemExit(f"Lua 5.1 syntax error in {path}: {err}")
+              for lineno, line in enumerate(text.splitlines(), 1):
+                  code = line.split("--", 1)[0]
+                  if forbidden.search(code):
+                      raise SystemExit(f"Forbidden LuaJIT/ffi/bit reference in {path}:{lineno}: {line}")
+          print(f"Verified Lua 5.1 syntax for {len(src_files)} files.")
+          PY
+
+      - name: Repository hygiene checks (paths, license, public English docs)
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          # 1. License files
+          for name in ("LICENSE", "licenses/MITNC-1.0.txt"):
+              txt = Path(name).read_text(encoding="utf-8")
+              assert "MITNC-1.0" in txt and "Anthropic" in txt, f"Invalid MITNC license in {name}"
+
+          # 2. No hardcoded personal/local paths in tracked text files
+          bad_path = re.compile(r"(C:\\Users\\|F:\\dsh|H:\\dsh)", re.IGNORECASE)
+          skip = {".git", ".github"}
+          for path in sorted(Path(".").rglob("*")):
+              if not path.is_file() or any(part in skip for part in path.parts):
+                  continue
+              if path.suffix.lower() not in {".py", ".lua", ".md", ".txt", ".json", ".tsv", ".html", ".yml", ".yaml"}:
+                  continue
+              text = path.read_text(encoding="utf-8", errors="ignore")
+              hit = bad_path.search(text)
+              if hit:
+                  raise SystemExit(f"Hardcoded local path {hit.group(0)!r} found in {path}")
+
+          # 3. Public English docs must stay free of unexpected CJK characters
+          cjk = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
+          for doc in ("README.md", "README_PUBLIC.md", "POI_LIST.md", "CONTRIBUTING.md", "licenses/MITNC-1.0.txt"):
+              cleaned = Path(doc).read_text(encoding="utf-8").replace("@肥仔Aigo_Channel", "")
+              bad = cjk.findall(cleaned)
+              if bad:
+                  raise SystemExit(f"Unexpected CJK chars in {doc}: {bad[:10]}")
+
+          print("Repository hygiene checks passed.")
+          PY
