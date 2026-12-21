@@ -1,0 +1,68 @@
+name: Bug Report
+description: Report a visual glitch, audio/subtitle bug, crash, or compatibility issue in DIVIhud.
+title: "[Bug] "
+labels: ["bug", "needs-ingame-test"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please fill in your environment details so we can reproduce and fix it quickly.
+  - type: input
+    id: divihud_version
+    attributes:
+      label: DIVIhud Version & Edition
+      placeholder: e.g. 2.7.1 Public (OFL) / 2.7.1 Borda
+    validations:
+      required: true
+  - type: input
+    id: deps_version
+    attributes:
+      label: MDL3.6 & HD2 Data Hub Versions
+      placeholder: e.g. MDL3.6 3.6.0-dev.1 / HD2 Data Hub 0.7.5
+    validations:
+      required: true
+  - type: dropdown
+    id: ui_lang
+    attributes:
+      label: HUD / Subtitle Language
+      options:
+        - English (en)
+        - Bilingual (bi)
+        - Chinese (zh)
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Visual / Glass / Layout
+        - Health / Stim / Squad / Enemy Bars
+        - Stratagems / Jammer Zones
+        - Voice / Audio / Subtitles
+        - Performance / Crash / Error Log
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and how it differs from expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Drop into mission (faction / biome)
+        2. Trigger...
+        3. Observe...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or MDL log snippets (optional)
+      render: text

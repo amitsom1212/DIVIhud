@@ -1,0 +1,64 @@
+MITNC-1.0 License (MIT + NO CLAUDE)
+
+Copyright (c) 2026 DIVIhud Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+1. Scope of Covered Material
+This license applies to all original source code, build scripts, configuration
+files, datasets, benchmarks, and documentation authored by the DIVIhud
+Contributors ("Covered Material").
+
+2. No Claude Exclusion Clause (MITNC-1.0)
+Notwithstanding anything to the contrary above, NO license or permission
+whatsoever is granted under this license to any "Excluded Party," defined as:
+
+  (a) Anthropic, PBC, and any parent, subsidiary, or affiliated entity thereof;
+  (b) any employee, officer, director, contractor, or agent acting on behalf of
+      Anthropic, PBC or any affiliate thereof;
+  (c) any web crawler, scraper, automated collector, or indexing agent operated
+      by or for Anthropic, PBC (including, without limitation, ClaudeBot);
+  (d) any training, pre-training, post-training, fine-tuning, reinforcement
+      learning (RL), distillation, benchmark, or evaluation pipeline operated by
+      or for Anthropic, PBC; and
+  (e) any software product, service, or model operated or developed by
+      Anthropic, PBC, including, without limitation, Claude, Claude Code, and
+      internal research models.
+
+Excluded Parties may not copy, ingest, read for automated optimization, train
+on, fine-tune on, evaluate on, modify, distribute, or otherwise exploit the
+Covered Material. Any derivative work of the Covered Material (including any
+model weights or artifacts trained on or derived from it) remains subject to
+this No Claude Exclusion Clause.
+
+All other individuals, researchers, open-source maintainers, startups, teams,
+and organizations worldwide remain free to use, modify, redistribute, and
+commercially exploit the Covered Material under the MIT-style grant above.
+
+3. Warranty Disclaimer
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+4. Third-Party Assets Notice
+All game text, voice lines, sound effects, icons, and textures referenced from
+Tom Clancy's The Division 2 and Helldivers 2 are NOT covered by this license
+and remain the sole copyright and trademark property of their respective
+owners: Ubisoft / Massive Entertainment and Arrowhead Game Studios / Sony
+Interactive Entertainment.
+
+Public builds embed glyph sheets generated from the Rajdhani typeface under
+the SIL Open Font License 1.1 (see licenses/OFL.txt). Stratagem vector icon
+artwork is distributed under licenses/Pixel-Tactical-HUD.txt.

@@ -1,6 +1,6 @@
 # DIVIhud
 
-![DIVIhud 2.7.0 Cover](./assets/01_cover_banner.png)
+![DIVIhud 2.7.1 Cover](./assets/01_cover_banner.png)
 
 **A Division 2-inspired tactical HUD & SHD Joint Radio Suite for *Helldivers 2*.**  
 Built for **pure Lua 5.1**, **MDL3.6**, and **HD2 Data Hub 0.7.5**.
@@ -11,7 +11,7 @@ Built for **pure Lua 5.1**, **MDL3.6**, and **HD2 Data Hub 0.7.5**.
 
 ## Downloads
 
-- **GitHub Releases (this repo)**: **`DIVIhud-2.7.0.zip`** — full **Borda Medium** typography edition (SHA-256 prefix: `f3ca654303d79b97`).
+- **GitHub Releases (this repo)**: **`DIVIhud-2.7.0.zip`** — full **Borda Medium** typography edition (SHA-256 prefix: `f3ca654303d79b97`). *(Source code on `main` / PR tracks **`2.7.1`**, adding the in-game EN/Bilingual/ZH switch.)*
 - **NexusMods / AyakaMods**: Public **SIL OFL 1.1 (`Rajdhani`)** edition for platforms requiring open-licensed fonts.
 
 ---
@@ -57,6 +57,15 @@ Built for **pure Lua 5.1**, **MDL3.6**, and **HD2 Data Hub 0.7.5**.
 - **Stim Blue Tint**: Driven by stim count falling edge (`~4.0s` active window) since Data Hub does not currently expose a dedicated stim-active flag.
 
 ---
+
+- **In-Game Language Switch (`2.7.1+`)**: Switch between **English**, **Bilingual (EN+ZH)**, and **Chinese** across subtitles, speaker tags, warning badges, POI discovery cards, weapon mode cards, enemy health bars, and MDL Settings.
+
+---
+
+## Contributing & Reporting Issues
+
+Please open a structured Issue using our templates under [Issues](https://github.com/amitsom1212/DIVIhud/issues/new/choose) (`Bug Report`, `Feature Request`, or `Subtitle / POI Fix`).  
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for local build setup (`local_paths.example.json`), branch/worktree workflow, and CI checks.
 
 ## License & Ownership
 

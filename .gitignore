@@ -1,5 +1,11 @@
 *.zip
 build/
+build_out/
+base/
 __pycache__/
+*.pyc
+local_paths.json
+docs_local/
+fonts/Borda*.ttf
 .DS_Store
 Thumbs.db

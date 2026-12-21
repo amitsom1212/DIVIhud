@@ -1,0 +1,34 @@
+name: Subtitle / POI Fix
+description: Report a typo, mistranslation, missing caption, or inaccurate POI label.
+title: "[Text/i18n] "
+labels: ["i18n"]
+body:
+  - type: dropdown
+    id: text_type
+    attributes:
+      label: What needs fixing?
+      options:
+        - Radio Subtitle (EN)
+        - Radio Subtitle (ZH)
+        - Speaker Tag
+        - POI / Landmark Name
+        - Warning Badge / UI Label
+    validations:
+      required: true
+  - type: input
+    id: current_text
+    attributes:
+      label: Current text (or clip key if known)
+      placeholder: e.g. vo_jammer_enter / "System disrupted."
+    validations:
+      required: true
+  - type: input
+    id: suggested_text
+    attributes:
+      label: Suggested text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional context (optional)

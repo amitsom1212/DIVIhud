@@ -1,5 +1,5 @@
 -- HD2-Addon: mods/local/division_hud
--- DIVIhud 2.7.0 (SHD Joint Tactical Channel + Dual-Font Release + 307ms Anti-Overlap). build.py assembles this file and the waist renderer.
+-- DIVIhud 2.7.1 (Pure English / Bilingual toggle + pure-English public build + MITNC-1.0). build.py assembles this file and the waist renderer.
 -- ==================== config.lua ====================
 --[[ ============================================================
      DivisionHUD · 配置（重写版，键名与代码一一对应）
@@ -112,6 +112,7 @@ local CFG = {
     signal_loss = true,
     edge_strength = 0.65,
     cue_volume = 30,
+    ui_lang = --[[default_ui_lang]] 'bi', -- 'en' | 'bi' | 'zh'
     voice_mode = 'td2',     -- 'off' | 'sfx' | 'td2'
     voice_volume = 40,
     manny_easter = true,
@@ -934,14 +935,51 @@ local function text_clean(str, x, y, size, c, a, align)
     pcall(M3.canvas.text, M3.canvas, str, x, y, opts)
 end
 
--- 右置双语 SHD 联合通讯字幕栏（严格放在主腰挂正下方，避开底中原生提示）
+-- 右置双语 / 纯英文 / 纯中文 SHD 联合通讯字幕栏（严格放在主腰挂正下方，避开底中原生提示）
 local function comms_subtitle(state, g)
     if CFG.comms_subtitles == false then return end
     local cap = state.caption
     if not cap or not cap.alpha or cap.alpha <= 0.01 then return end
     local s = g.s
+    local lang = CFG.ui_lang or 'bi'
     local w = math.max(g.total_w, 340 * s)
+    local tx_off = 10 * s
+    local tw = w - 16 * s
+    local en_line1, en_line2 = nil, nil
     local h = 50 * s
+    if lang == 'en' then
+        local en_str = tostring(cap.en or '')
+        if en_str ~= '' then
+            local single_w = Waist.glyph_width(en_str, 13 * s)
+            if single_w and single_w > tw then
+                local best_sp = nil
+                for pos = 1, #en_str do
+                    if en_str:sub(pos, pos) == ' ' then
+                        local lw = Waist.glyph_width(en_str:sub(1, pos - 1), 12.5 * s)
+                        if lw and lw <= tw then best_sp = pos else break end
+                    end
+                end
+                if not best_sp then
+                    local mid = math.floor(#en_str * 0.5)
+                    for d = 0, mid do
+                        if en_str:sub(mid - d, mid - d) == ' ' then best_sp = mid - d; break end
+                        if mid + d <= #en_str and en_str:sub(mid + d, mid + d) == ' ' then best_sp = mid + d; break end
+                    end
+                end
+                if best_sp then
+                    en_line1 = en_str:sub(1, best_sp - 1)
+                    en_line2 = en_str:sub(best_sp + 1)
+                else
+                    en_line1 = en_str
+                end
+            else
+                en_line1 = en_str
+            end
+        end
+        h = en_line2 and (42 * s) or (30 * s)
+    elseif lang == 'zh' then
+        h = 34 * s
+    end
     local lbl_sz = 12.5 * s
     local hdr_h = lbl_sz + 4 * s
     local x = math.max(M3.sw * 0.50 + 8 * s, math.min(M3.sw - w - 8 * s, g.x))
@@ -957,7 +995,7 @@ local function comms_subtitle(state, g)
         QUARTER  = { tag = 'QUARTER',  zh = '/ 军需官',   col = { 216, 198, 152 } },
         RHODES   = { tag = 'RHODES',   zh = '/ 罗德斯',   col = { 210, 178, 128 } },
         KEENER   = { tag = 'KEENER',   zh = '/ 基纳',     col = { 228, 72, 62 } },
-        NPC      = { tag = 'COMMS',    zh = '/ 路人',     col = { 196, 202, 204 } },
+        NPC      = { tag = 'NPC',      zh = '/ 路人',     col = { 196, 202, 204 } },
     }
     local meta = SPEAKER_META[cap.speaker] or SPEAKER_META.ISAC
     local accent = meta.col
@@ -965,11 +1003,11 @@ local function comms_subtitle(state, g)
     local white = { 255, 255, 255 }
     local en_col = { 216, 224, 228 }
 
-    -- 顶行说话人：英文标签走当前字体字形，中文名走单层游戏字体，波形位置按实际宽度动态后移
+    -- 顶行说话人：英文标签走当前字体字形；en 模式隐藏中文后缀，波形动态紧随
     Waist.glyph(meta.tag, x + 8 * s, top_y, 13 * s, accent, a, 'left', nil, true)
     local tag_w = Waist.glyph_width(meta.tag, 13 * s) or (#meta.tag * 8 * s)
     local eq_x = x + 16 * s + tag_w
-    if meta.zh then
+    if lang ~= 'en' and meta.zh then
         text_clean(meta.zh, x + 12 * s + tag_w, top_y, lbl_sz, accent, a)
         local cjk_n = 0
         for _ in meta.zh:gmatch('[\228-\233][\128-\191][\128-\191]') do cjk_n = cjk_n + 1 end
@@ -985,19 +1023,31 @@ local function comms_subtitle(state, g)
         rect(eq_x + i * 4.5 * s, eq_base - bh, 2.5 * s, bh, i % 2 == 0 and accent or white, a)
     end
 
-    -- 主体冷中性深炭灰蚀刻玻璃 + 右侧极淡点阵反光 + 左侧 3px 亮橙/琥珀竖条 + Borda 英文字幕
+    -- 主体冷中性深炭灰蚀刻玻璃 + 右侧极淡点阵反光 + 左侧 3px 亮橙/琥珀竖条
     Materials.paint('td2_comms', x, y, w, h, white, a)
     Materials.soft('mist_array', x + w * 0.45, y, w * 0.55, h, { 154, 221, 235 }, math.floor(a * 0.14))
     rect(x, y, math.max(2, 3 * s), h, accent, a)
     rect(x, y, w, math.max(1, s * 0.8), { 228, 232, 234 }, math.floor(a * 0.58))
 
-    local tx = x + 10 * s
-    local tw = w - 16 * s
-    if cap.en and cap.en ~= '' then
-        Waist.glyph(cap.en, tx, y + 6 * s, 12.5 * s, en_col, math.floor(a * 0.96), 'left', tw, true)
-    end
-    if cap.zh and cap.zh ~= '' then
-        text_clean(cap.zh, tx, y + 25 * s, fit_size(cap.zh, 15 * s, tw, 16 * s), white, a)
+    local tx = x + tx_off
+    if lang == 'en' then
+        if en_line2 then
+            Waist.glyph(en_line1, tx, y + 6 * s, 12.5 * s, en_col, math.floor(a * 0.98), 'left', tw, true)
+            Waist.glyph(en_line2, tx, y + 22 * s, 12.5 * s, en_col, math.floor(a * 0.98), 'left', tw, true)
+        elseif en_line1 then
+            Waist.glyph(en_line1, tx, y + 8.5 * s, 13.5 * s, en_col, math.floor(a * 0.98), 'left', tw, true)
+        end
+    elseif lang == 'zh' then
+        if cap.zh and cap.zh ~= '' then
+            text_clean(cap.zh, tx, y + 9 * s, fit_size(cap.zh, 15 * s, tw, 16 * s), white, a)
+        end
+    else
+        if cap.en and cap.en ~= '' then
+            Waist.glyph(cap.en, tx, y + 6 * s, 12.5 * s, en_col, math.floor(a * 0.96), 'left', tw, true)
+        end
+        if cap.zh and cap.zh ~= '' then
+            text_clean(cap.zh, tx, y + 25 * s, fit_size(cap.zh, 15 * s, tw, 16 * s), white, a)
+        end
     end
 end
 
@@ -1180,10 +1230,20 @@ local function enemy_card(enemy, now, idx)
     if dead_t then
         Waist.glyph('ELIMINATED', tx, y + 3 * s, 12 * s, red, alpha, 'left', tw)
     else
-        local name = tostring(enemy.name or 'ENEMY')
         local right_lbl = (max > 0) and (tostring(hp) .. ' ' .. tostring(pct) .. '%') or tostring(hp)
         local r_w = Waist.glyph_width(right_lbl, 11 * s)
-        text(name, tx, y + 2 * s, fit_size(name, 12 * s, math.max(30 * s, tw - r_w - 6 * s), 12.5 * s), white, alpha)
+        local max_nw = math.max(30 * s, tw - r_w - 6 * s)
+        if CFG.ui_lang == 'en' then
+            local raw_en = enemy.name_en and tostring(enemy.name_en) or nil
+            local name = tostring(raw_en or enemy.name or 'HOSTILE')
+            if name:find('[\128-\255]') then
+                name = (raw_en and not raw_en:find('[\128-\255]') and raw_en) or 'HOSTILE'
+            end
+            Waist.glyph(name:upper(), tx, y + 3 * s, 12 * s, white, alpha, 'left', max_nw, true)
+        else
+            local name = tostring(enemy.name or 'ENEMY')
+            text(name, tx, y + 2 * s, fit_size(name, 12 * s, max_nw, 12.5 * s), white, alpha)
+        end
         Waist.glyph(right_lbl, x + w, y + 4 * s, 11 * s, danger and red or (heavy and gold or { 222, 226, 228 }), alpha, 'right')
     end
 end
@@ -1214,7 +1274,8 @@ local function hit_pct(state)
     local cy = ay * M3.py + (tonumber(E.hit_pct_offset) or 42) * s
     local ps = (tonumber(E.hit_pct_size) or 17) * s
     local ns = math.max(8 * s, ps * 0.52)
-    local name = tostring(H.name or '敌人')
+    local name = tostring((CFG.ui_lang == 'en' and (H.name_en or H.name or 'HOSTILE')) or H.name or '敌人')
+    if CFG.ui_lang == 'en' and name:find('[\128-\255]') then name = 'HOSTILE' end
     if #name > 18 then name = name:sub(1, 18) .. '…' end
     local label = string.format('%d%%', pct)
     local pw = math.max(measure_width(label, ps), measure_width(name, ns))
@@ -2361,7 +2422,7 @@ local ENEMY_SEM_ZH = {
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.7.0', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.7.1', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -2429,6 +2490,7 @@ local OPT = {
     values = {},
     last_try   = -99,
     ids = {
+        ui_lang = 'division_hud.ui_lang',
         scale   = 'division_hud.scale',
         official_scale = 'division_hud.official_scale',
         squad_native_scale = 'division_hud.squad_native_scale',
@@ -2521,8 +2583,8 @@ local function swap_on(v)
     local n = tonumber(v)
     if not n then
         local t = type(v) == 'string' and v:upper() or nil
-        if t == '2' or t == 'ON' or t == '战备在上' then n = 2
-        elseif t == '1' or t == 'OFF' or t == '血条在上' then n = 1 end
+        if t == '2' or t == 'ON' or t == '战备在上' or t == 'STRATAGEMS TOP' then n = 2
+        elseif t == '1' or t == 'OFF' or t == '血条在上' or t == 'HEALTH TOP' then n = 1 end
     end
     if n == 1 then return false end
     if n == 2 then return true end
@@ -2557,9 +2619,10 @@ local function outline_choice(v)
         return nil
     end
     local s = type(v) == 'string' and v or ''
-    if s == '关' or s == 'OFF' then return 0 end
-    if s == '单阴影' then return 1 end
-    if s == '标准' or s == 'ON' then return 2 end
+    local sl = s:lower()
+    if s == '关' or sl == 'off' then return 0 end
+    if s == '单阴影' or sl == 'shadow' then return 1 end
+    if s == '标准' or sl == 'on' or sl == 'full' then return 2 end
     return nil
 end
 
@@ -2569,6 +2632,7 @@ local function register_settings()
     if type(mom) ~= 'table' or type(mom.register_option) ~= 'function' then return false end
 
     local MOD, MID = 'DIVIhud', 'local.division_hud'
+    local EN_MENU = --[[en_menu]] false
     local res = {}
     local function reg(key, spec)
         -- [1.0.68] 防呆：OPT.ids 里没登记的 key 直接拦下并写日志，
@@ -2605,154 +2669,197 @@ local function register_settings()
     --   ④ 动态与画质：准星跟随幅度 / 战备图标清晰度（改观感与帧耗）
     --   ⑤ 局部文字：队友条比例、弹药/备弹/延迟字号（只动一小块）
 
-    reg('official_scale', {
-        type = 'slider', label = '主 HUD 大小', mod = MOD, mod_id = MID,
-        min = 0.50, max = 1.50, step = 0.01, default = 0.75,
-        description = '只改我们主 HUD 的大小，不跟随游戏原生 HUD，也不影响队友血条。'
-            .. '默认 0.75；要更大就往上调。',
+    reg('ui_lang', {
+        type = 'choice', mod = MOD, mod_id = MID,
+        label = EN_MENU and 'HUD / Subtitle Language' or '语言 / Language',
+        choices = EN_MENU and { 'English', 'Bilingual (EN+ZH)', 'Chinese' } or { '纯英文 (English)', '双语 (EN+ZH)', '仅中文' },
+        default = (CFG.ui_lang == 'en') and 1 or ((CFG.ui_lang == 'zh') and 3 or 2),
+        description = EN_MENU
+            and 'Switch all HUD labels, subtitles, warnings, POI cards, and enemy names between English, Bilingual (EN+ZH), and Chinese.'
+            or '切换全部 HUD 文案、通讯字幕、警告角标、兴趣点与敌人名称：纯英文 / 双语 / 仅中文。',
     })
-    -- 位置微调：0 = 当前位置（滑条中心），±400 参考像素
+    reg('official_scale', {
+        type = 'slider', label = EN_MENU and 'Main HUD Scale' or '主 HUD 大小', mod = MOD, mod_id = MID,
+        min = 0.50, max = 1.50, step = 0.01, default = 0.75,
+        description = EN_MENU
+            and 'Scales the main waist HUD cluster only. Does not affect squad bars.'
+            or '只改我们主 HUD 的大小，不跟随游戏原生 HUD，也不影响队友血条。默认 0.75；要更大就往上调。',
+    })
     reg('offset_x', {
-        type = 'slider', label = 'HUD 水平位置', mod = MOD, mod_id = MID,
+        type = 'slider', label = EN_MENU and 'HUD Horizontal Offset' or 'HUD 水平位置', mod = MOD, mod_id = MID,
         min = -400, max = 400, step = 1, default = 0,
-        description = '主 HUD 整块左右平移（参考像素）。0 = 当前位置，正数向右。'
-            .. '只影响弹药卡/血条/战备/G·V 这一块，不影响敌人卡和延迟面板。',
+        description = EN_MENU
+            and 'Shifts the main waist HUD horizontally (reference pixels, positive = right).'
+            or '主 HUD 整块左右平移（参考像素）。0 = 当前位置，正数向右。只影响弹药卡/血条/战备/G·V 这一块，不影响敌人卡和延迟面板。',
     })
     reg('offset_y', {
-        type = 'slider', label = 'HUD 垂直位置', mod = MOD, mod_id = MID,
+        type = 'slider', label = EN_MENU and 'HUD Vertical Offset' or 'HUD 垂直位置', mod = MOD, mod_id = MID,
         min = -400, max = 400, step = 1, default = 0,
-        description = '主 HUD 整块上下平移（参考像素）。0 = 当前位置，正数向下。'
-            .. '只影响弹药卡/血条/战备/G·V 这一块。',
+        description = EN_MENU
+            and 'Shifts the main waist HUD vertically (reference pixels, positive = down).'
+            or '主 HUD 整块上下平移（参考像素）。0 = 当前位置，正数向下。只影响弹药卡/血条/战备/G·V 这一块。',
     })
     reg('strat_hud', {
-        type = 'choice', label = '战备监控', mod = MOD, mod_id = MID,
+        type = 'choice', label = EN_MENU and 'Stratagem Monitor' or '战备监控', mod = MOD, mod_id = MID,
         choices = { 'ON', 'OFF' }, default = (CFG.strat and CFG.strat.enabled ~= false) and 1 or 2,
-        description = 'ON = 显示玩家携带的 4 个战备格与冷却。OFF = 不画这 4 格，'
-            .. 'G / V 两个格子往上占满这 4 格的位置，整块 HUD 保持矩形。切换后立即生效。',
+        description = EN_MENU
+            and 'Show the 4 stratagem tiles and cooldown/ETA readouts below the waist panel.'
+            or 'ON = 显示玩家携带的 4 个战备格与冷却。OFF = 不画这 4 格，G / V 两个格子往上占满这 4 格的位置，整块 HUD 保持矩形。切换后立即生效。',
     })
-    -- [0.15.27] 战备监控的子设置：血条 / 战备谁在上。仅在战备监控 ON 时生效（关掉战备就没有可换的格子）。
     reg('swap', {
-        type = 'choice', label = '战备排布（战备监控的子设置）', mod = MOD, mod_id = MID,
-        choices = { '血条在上', '战备在上' }, default = 1,
-        description = '只有在「战备监控」开启时才生效：血条在上 = 原布局（血条一排、战备一排在下）；'
-            .. '战备在上 = 4 个战备格挪到上排、血条下移。战备监控关闭时本项自动忽略。',
+        type = 'choice', label = EN_MENU and 'Stratagem Row Position' or '战备排布（战备监控的子设置）', mod = MOD, mod_id = MID,
+        choices = EN_MENU and { 'Health Top', 'Stratagems Top' } or { '血条在上', '战备在上' }, default = 1,
+        description = EN_MENU
+            and 'Swap health bar and stratagem row vertically when Stratagem Monitor is ON.'
+            or '只有在「战备监控」开启时才生效：血条在上 = 原布局（血条一排、战备一排在下）；战备在上 = 4 个战备格挪到上排、血条下移。战备监控关闭时本项自动忽略。',
     })
     reg('squad', {
-        type = 'choice', label = '队友框架', mod = MOD, mod_id = MID,
+        type = 'choice', label = EN_MENU and 'Squad Overlay' or '队友框架', mod = MOD, mod_id = MID,
         choices = { 'ON', 'OFF' }, default = (CFG.squad and CFG.squad.enabled ~= false) and 1 or 2,
-        description = 'ON = 盖在官方队友框上的血条层：只画队友血条和他们的强化资源图标，'
-            .. '不画名字/针剂/战备；掉血回血节奏跟官方一致。OFF = 完全隐藏（官方框照旧显示）。',
+        description = EN_MENU
+            and 'Overlay TD2-styled 5|5 squad health bars and booster icons over the vanilla bottom-left squad bars.'
+            or 'ON = 盖在官方队友框上的血条层：只画队友血条和他们的强化资源图标，不画名字/针剂/战备；掉血回血节奏跟官方一致。OFF = 完全隐藏（官方框照旧显示）。',
     })
     reg('enemy_hp', {
-        type = 'choice', label = '敌人血条', mod = MOD, mod_id = MID,
+        type = 'choice', label = EN_MENU and 'Enemy Health Bar' or '敌人血条', mod = MOD, mod_id = MID,
         choices = { 'ON', 'OFF' }, default = (CFG.enemy_hp and CFG.enemy_hp.enabled ~= false) and 1 or 2,
-        description = 'ON = 在目标头顶显示当前锁定敌人的血量卡：只显示大型/巨型单位（小/中型不显示），'
-            .. '只显示一只，目标不死不换；同时有多只受伤时按体型从大到小优先。OFF = 隐藏。',
+        description = EN_MENU
+            and 'Show the locked/damaged enemy health and heavy armor card.'
+            or 'ON = 在目标头顶显示当前锁定敌人的血量卡：只显示大型/巨型单位（小/中型不显示），只显示一只，目标不死不换；同时有多只受伤时按体型从大到小优先。OFF = 隐藏。',
     })
     reg('damage', {
-        type = 'choice', label = '伤害数字（每次伤害）', mod = MOD, mod_id = MID,
+        type = 'choice', label = EN_MENU and 'Damage Numbers' or '伤害数字（每次伤害）', mod = MOD, mod_id = MID,
         choices = { 'ON', 'OFF' }, default = (CFG.damage and CFG.damage.on ~= false) and 1 or 2,
-        description = 'ON = 造成伤害时在目标头上跳数字；OFF = 关闭。切换后立即生效。',
+        description = EN_MENU
+            and 'Show stacked floating damage numbers per hit.'
+            or 'ON = 造成伤害时在目标头上跳数字；OFF = 关闭。切换后立即生效。',
     })
     reg('latency', {
-        type = 'choice', label = '显示延迟', mod = MOD, mod_id = MID,
+        type = 'choice', label = EN_MENU and 'Show Latency' or '显示延迟', mod = MOD, mod_id = MID,
         choices = { 'ON', 'OFF' }, default = 1,
-        description = 'ON = 屏幕左侧正中显示网络延迟：你是主机时显示所有队友的 RTT，'
-            .. '非主机时显示你到主机的 RTT。OFF = 隐藏。',
+        description = EN_MENU
+            and 'Show peer RTT when hosting or host RTT when playing as client.'
+            or 'ON = 屏幕左侧正中显示网络延迟：你是主机时显示所有队友的 RTT，非主机时显示你到主机的 RTT。OFF = 隐藏。',
     })
     reg('boosters', {
-        type = 'choice', label = '队伍强化资源图标', mod = MOD, mod_id = MID,
+        type = 'choice', label = EN_MENU and 'Squad Booster Icons' or '队伍强化资源图标', mod = MOD, mod_id = MID,
         choices = { 'ON', 'OFF' }, default = (CFG.boosters and CFG.boosters.enabled ~= false) and 1 or 2,
-        description = 'ON = 在屏幕左下显示队友的 booster 图标（原生 Network 字段读取，'
-            .. '不经过 Data Hub）；OFF = 隐藏。切换后立即生效。',
+        description = EN_MENU
+            and 'Show squad booster icons in the bottom-left area (native Network read).'
+            or 'ON = 在屏幕左下显示队友的 booster 图标（原生 Network 字段读取，不经过 Data Hub）；OFF = 隐藏。切换后立即生效。',
     })
     reg('follow', {
-        type = 'slider', label = '准星跟随幅度', mod = MOD, mod_id = MID,
+        type = 'slider', label = EN_MENU and 'Reticle Follow Factor' or '准星跟随幅度', mod = MOD, mod_id = MID,
         min = 0.00, max = 0.60, step = 0.01, default = (CFG.follow and CFG.follow.k) or 0.20,
-        description = 'HUD 随准星偏移的比例。0 = 完全不动，0.20 = 默认，0.60 = 明显跟手。',
+        description = EN_MENU
+            and 'Ratio by which the HUD drifts with aim reticle offset (0 = locked).'
+            or 'HUD 随准星偏移的比例。0 = 完全不动，0.20 = 默认，0.60 = 明显跟手。',
     })
-    reg('immersive', { type='choice', choices={'开','关'}, default=1, mod=MOD, mod_id=MID,
-        label='沉浸式终端', description='启用 TD2 动态反馈与低血量故障效果（DIVIhud 2.6.0 为纯 TD2 视觉风格）。' })
-    reg('comms_subtitles', { type='choice', choices={'开','关'}, default=1, mod=MOD, mod_id=MID,
-        label='通讯字幕', description='在右侧腰挂正下方显示 ISAC / 曼尼双语字幕与音频波形（避开底部原生提示）。' })
-    reg('hitmarker', { type='choice', choices={'开','关'}, default=1, mod=MOD, mod_id=MID,
-        label='准星命中反馈', description='命中白色短叉、破甲/弱点橙弧、击杀红色外弹叉。' })
-    reg('warn_badge', { type='choice', choices={'开','关'}, default=1, mod=MOD, mod_id=MID,
-        label='警告角标', description='在干扰塔/认知干扰器/访问被拒/濒危时显示 TD2 暗红白叉警告角标。' })
-    reg('voice_mode', { type='choice', choices={'关闭','仅提示音','全境2 ISAC'}, default=3, mod=MOD, mod_id=MID,
-        label='语音模式', description='选择关闭、仅播放短提示音，或启用全境封锁2原声 ISAC 场景语音。' })
+    reg('immersive', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Immersive Terminal' or '沉浸式终端',
+        description=EN_MENU and 'Enable TD2 dynamic feedback and low-HP signal interference.' or '启用 TD2 动态反馈与低血量故障效果（DIVIhud 2.6.0 为纯 TD2 视觉风格）。' })
+    reg('comms_subtitles', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Comms Subtitles' or '通讯字幕',
+        description=EN_MENU and 'Display the right-aligned radio comms subtitle box directly below the waist panel.' or '在右侧腰挂正下方显示 ISAC / 曼尼双语字幕与音频波形（避开底部原生提示）。' })
+    reg('hitmarker', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Crosshair Hitmarker' or '准星命中反馈',
+        description=EN_MENU and 'Show white hit ticks, orange armor-break arc, and red kill X.' or '命中白色短叉、破甲/弱点橙弧、击杀红色外弹叉。' })
+    reg('warn_badge', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Warning Badge' or '警告角标',
+        description=EN_MENU and 'Show TD2 dark-red warning badge for jammer, cognitive disruptor, denied calls, and critical HP.' or '在干扰塔/认知干扰器/访问被拒/濒危时显示 TD2 暗红白叉警告角标。' })
+    reg('voice_mode', { type='choice', choices=EN_MENU and {'Off','SFX Only','TD2 ISAC'} or {'关闭','仅提示音','全境2 ISAC'}, default=3, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Voice Mode' or '语音模式',
+        description=EN_MENU and 'Select muted, SFX only, or full TD2 ISAC tactical voice playback (requires MDL3.audio).' or '选择关闭、仅播放短提示音，或启用全境封锁2原声 ISAC 场景语音。' })
     reg('voice_volume', { type='slider', min=0, max=100, step=5, default=40, mod=MOD, mod_id=MID,
-        label='语音音量', description='控制 ISAC 与曼尼台词音量（0 为静音），需要 MDL3.audio。' })
+        label=EN_MENU and 'Voice Volume' or '语音音量',
+        description=EN_MENU and 'Volume for ISAC and joint radio dialogue (0 = muted, requires MDL3.audio).' or '控制 ISAC 与曼尼台词音量（0 为静音），需要 MDL3.audio。' })
     reg('cue_volume', {type='slider', min=0, max=100, step=5, default=30, mod=MOD, mod_id=MID,
-        label='提示音音量', description='0 为静音。控制通讯起止、扫描、故障与关闭等瞬态提示音音量，需要 MDL3.audio。' })
-    reg('manny_easter', { type='choice', choices={'开','关'}, default=1, mod=MOD, mod_id=MID,
-        label='曼尼无线电', description='开启独立曼尼命名空间（15 条无线电 + 3 条吐槽）：干扰塔、重型击杀、Q 标与核心据点接话。' })
-    reg('manny_chatter', { type='choice', choices={'精简','标准','话痨'}, default=2, mod=MOD, mod_id=MID,
-        label='曼尼话痨度', description='控制曼尼无线电接话概率：精简≈0.45×，标准=1.0×，话痨≈1.85×（上限85%）。' })
-    reg('radio_ext', { type='choice', choices={'开','关'}, default=1, mod=MOD, mod_id=MID,
-        label='联合电台频道', description='开启 radio_ext 命名空间（34 条曼尼新无线电/凯尔索/前哨调度/飞行员）。' })
-    reg('easter_banter', { type='choice', choices={'开','关'}, default=1, mod=MOD, mod_id=MID,
-        label='挂机与吐槽彩蛋', description='开启 easter 命名空间（32 条军需官/罗德斯/基纳/凯尔索阶梯挂机与低频吐槽）。' })
-    reg('easter_freq', { type='choice', choices={'低','中','高'}, default=1, mod=MOD, mod_id=MID,
-        label='彩蛋频率', description='仅缩放吐槽/彩蛋触发概率（低=1.0×，中=1.5×，高=2.2×），不影响 P0/P1 警报。' })
-    reg('jammer_alert', { type='choice', choices={'开','关'}, default=1, mod=MOD, mod_id=MID,
-        label='干扰塔 150m 警报', description='进入/离开战备干扰塔 150m/165m 范围及认知干扰器 60m 时播放警报语音。' })
+        label=EN_MENU and 'SFX Volume' or '提示音音量',
+        description=EN_MENU and 'Volume for comms beeps, scan chimes, glitch, and jammer-off SFX (0 = muted).' or '0 为静音。控制通讯起止、扫描、故障与关闭等瞬态提示音音量，需要 MDL3.audio。' })
+    reg('manny_easter', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Manny Radio' or '曼尼无线电',
+        description=EN_MENU and 'Enable the Manny Ortega tactical radio namespace (15 lines + 3 quips).' or '开启独立曼尼命名空间（15 条无线电 + 3 条吐槽）：干扰塔、重型击杀、Q 标与核心据点接话。' })
+    reg('manny_chatter', { type='choice', choices=EN_MENU and {'Low','Normal','High'} or {'精简','标准','话痨'}, default=2, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Manny Chatter' or '曼尼话痨度',
+        description=EN_MENU and 'Scale Manny reply chance: Low 0.45x, Normal 1.0x, High 1.85x (cap 85%).' or '控制曼尼无线电接话概率：精简≈0.45×，标准=1.0×，话痨≈1.85×（上限85%）。' })
+    reg('radio_ext', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Joint Radio Channel' or '联合电台频道',
+        description=EN_MENU and 'Enable radio_ext namespace (34 Manny, Kelso, Dispatch, and Pilot lines).' or '开启 radio_ext 命名空间（34 条曼尼新无线电/凯尔索/前哨调度/飞行员）。' })
+    reg('easter_banter', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Idle & Banter Easter Eggs' or '挂机与吐槽彩蛋',
+        description=EN_MENU and 'Enable easter namespace (32 tiered idle & banter lines).' or '开启 easter 命名空间（32 条军需官/罗德斯/基纳/凯尔索阶梯挂机与低频吐槽）。' })
+    reg('easter_freq', { type='choice', choices=EN_MENU and {'Low','Medium','High'} or {'低','中','高'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Easter Egg Frequency' or '彩蛋频率',
+        description=EN_MENU and 'Scale banter probability only (Low/Medium/High); P0/P1 alerts unaffected.' or '仅缩放吐槽/彩蛋触发概率（低=1.0×，中=1.5×，高=2.2×），不影响 P0/P1 警报。' })
+    reg('jammer_alert', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Jammer 150m Alert' or '干扰塔 150m 警报',
+        description=EN_MENU and 'Trigger alert VO on entering/exiting 150m/165m jammer or 60m disruptor zones.' or '进入/离开战备干扰塔 150m/165m 范围及认知干扰器 60m 时播放警报语音。' })
     reg('edge_strength', {type='slider', min=0, max=1, step=0.05, default=0.65, mod=MOD, mod_id=MID,
-        label='低血量边缘强度', description='调到 0 关闭屏幕周边的警示色。独立于腰侧错行。' })
-    reg('signal_loss', { type='choice', choices={'开','关'}, default=1, mod=MOD, mod_id=MID,
-        label='低血量信号干扰', description='生命值降至 60% 时轻微错行，30% 及以下加重。' })
-    reg('landmarks', { type='choice', choices={'开','关'}, default=1, mod=MOD, mod_id=MID,
-        label='附近设施全息提示', description='靠近任务点、据点、巢穴或任务物品时短暂提示，同一地点不重复播报。' })
+        label=EN_MENU and 'Low-HP Edge Vignette' or '低血量边缘强度',
+        description=EN_MENU and 'Opacity of the outer low-HP red border veins (0 = off).' or '调到 0 关闭屏幕周边的警示色。独立于腰侧错行。' })
+    reg('signal_loss', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Low-HP Signal Glitch' or '低血量信号干扰',
+        description=EN_MENU and 'Subtle interference at <=60% HP, intensified at <=30% HP.' or '生命值降至 60% 时轻微错行，30% 及以下加重。' })
+    reg('landmarks', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Nearby POI Alerts' or '附近设施全息提示',
+        description=EN_MENU and 'Flash a brief discovery card when approaching objectives, outposts, or nests.' or '靠近任务点、据点、巢穴或任务物品时短暂提示，同一地点不重复播报。' })
     reg('landmark_range', { type='slider', min=15, max=60, step=1, default=38, mod=MOD, mod_id=MID,
-        label='设施感应距离（米）', description='在范围内停留片刻后提示。' })
-    reg('reduce_motion', { type='choice', choices={'开','关'}, default=2, mod=MOD, mod_id=MID,
-        label='减少动态', description='停用惯性位移、故障、扫光和脉冲，保留静态状态。' })
-    reg('double_time', { type='choice', choices={'开','关'}, default=2, mod=MOD, mod_id=MID,
-        label='战备双时间读数', description='同时显示呼叫预估与冷却秒数。关闭后优先显示呼叫预估。' })
-    reg('anchor_assist', { type='choice', choices={'开','关'}, default=2, mod=MOD, mod_id=MID,
-        label='角色投影辅助（试验）', description='角色在画面中偏移时略微修正腰侧位置。默认关闭。' })
+        label=EN_MENU and 'POI Detection Range (m)' or '设施感应距离（米）',
+        description=EN_MENU and 'Trigger radius in meters after briefly dwelling inside range.' or '在范围内停留片刻后提示。' })
+    reg('reduce_motion', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=2, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Reduce Motion' or '减少动态',
+        description=EN_MENU and 'Disable inertia sway, glitch jitter, shimmers, and pulses.' or '停用惯性位移、故障、扫光和脉冲，保留静态状态。' })
+    reg('double_time', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=2, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Dual Stratagem Timers' or '战备双时间读数',
+        description=EN_MENU and 'Show both call-in ETA and cooldown seconds; OFF prioritizes call-in ETA.' or '同时显示呼叫预估与冷却秒数。关闭后优先显示呼叫预估。' })
+    reg('anchor_assist', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=2, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Body Projection Assist (Exp.)' or '角色投影辅助（试验）',
+        description=EN_MENU and 'Subtly shifts waist panel when the player model drifts off-center.' or '角色在画面中偏移时略微修正腰侧位置。默认关闭。' })
     reg('waist_motion', {
-        type = 'choice', label = '腰侧惯性晃动', mod = MOD, mod_id = MID,
+        type = 'choice', label = EN_MENU and 'Waist Inertia Sway' or '腰侧惯性晃动', mod = MOD, mod_id = MID,
         choices = { 'ON', 'OFF' }, default = 1,
-        description = '转镜头、走动和开火时，腰侧面板轻微移动后回到原位。',
+        description = EN_MENU and 'Gentle sway on camera turn, movement, and recoil.' or '转镜头、走动和开火时，腰侧面板轻微移动后回到原位。',
     })
     reg('waist_strength', {
-        type = 'slider', label = '腰侧晃动幅度', mod = MOD, mod_id = MID,
+        type = 'slider', label = EN_MENU and 'Waist Sway Strength' or '腰侧晃动幅度', mod = MOD, mod_id = MID,
         min = 0, max = 1.5, step = 0.05, default = 0.65,
-        description = '0 为静止；默认 0.65。准星跟随幅度独立调节。',
+        description = EN_MENU and 'Inertia sway multiplier (0 = locked, default 0.65).' or '0 为静止；默认 0.65。准星跟随幅度独立调节。',
     })
     reg('ret', {
-        type = 'choice', label = '准星环', mod = MOD, mod_id = MID,
-        choices = { '开', '关' }, default = (CFG.ret and CFG.ret.enabled ~= false) and 1 or 2,
-        description = '给没有第三人称准星的武器（APW-1 / R-40 / AMW-20）补的那个橙色空心圆。'
-            .. '关 = 这个圈不画，其它 HUD 全部照常；开镜时本来就不画。切换后立即生效。',
+        type = 'choice', label = EN_MENU and 'Reticle Ring' or '准星环', mod = MOD, mod_id = MID,
+        choices = EN_MENU and { 'ON', 'OFF' } or { '开', '关' }, default = (CFG.ret and CFG.ret.enabled ~= false) and 1 or 2,
+        description = EN_MENU
+            and 'Optional orange ring for weapons without a third-person reticle (hidden while ADS).'
+            or '给没有第三人称准星的武器（APW-1 / R-40 / AMW-20）补的那个橙色空心圆。关 = 这个圈不画，其它 HUD 全部照常；开镜时本来就不画。切换后立即生效。',
     })
-    -- 队友条比例：跟着游戏「HUD 大小」走，0.75 = 1:1
     reg('squad_native_scale', {
-        type = 'slider', label = '队友血条大小', mod = MOD, mod_id = MID,
+        type = 'slider', label = EN_MENU and 'Squad Bar Scale' or '队友血条大小', mod = MOD, mod_id = MID,
         min = 0.75, max = 1.50, step = 0.01, default = 0.75,
-        description = '填游戏设置里的「HUD 大小」；队友血条按这个值贴官方条，0.75 = 1:1。'
-            .. '只影响队友血条，不跟上面的主 HUD 大小联动。',
+        description = EN_MENU
+            and 'Match your in-game HUD Scale setting so squad overlay bars stay aligned (0.75 = 1:1).'
+            or '填游戏设置里的「HUD 大小」；队友血条按这个值贴官方条，0.75 = 1:1。只影响队友血条，不跟上面的主 HUD 大小联动。',
     })
     reg('ammo_size', {
-        type = 'slider', label = '弹药数字大小', mod = MOD, mod_id = MID,
+        type = 'slider', label = EN_MENU and 'Ammo Digit Size' or '弹药数字大小', mod = MOD, mod_id = MID,
         min = 16, max = 56, step = 1, default = (CFG.ammo and CFG.ammo.big_size) or 38,
-        description = '当前装填数字的字号（参考像素）。超过弹药卡内框宽度时会自动缩小，保持水平居中。',
+        description = EN_MENU and 'Reference font size for primary ammo digits.' or '当前装填数字的字号（参考像素）。超过弹药卡内框宽度时会自动缩小，保持水平居中。',
     })
     reg('reserve_size', {
-        type = 'slider', label = '备弹数字大小', mod = MOD, mod_id = MID,
+        type = 'slider', label = EN_MENU and 'Reserve Digit Size' or '备弹数字大小', mod = MOD, mod_id = MID,
         min = 8, max = 32, step = 1, default = (CFG.ammo and CFG.ammo.sub_size) or 20,
-        description = '备弹/备用弹匣数字的字号（参考像素）。超过内框宽度时会自动缩小，保持水平居中。',
+        description = EN_MENU and 'Reference font size for reserve ammo/mag digits.' or '备弹/备用弹匣数字的字号（参考像素）。超过内框宽度时会自动缩小，保持水平居中。',
     })
     reg('latency_pos', {
-        type = 'choice', label = '延迟显示位置', mod = MOD, mod_id = MID,
-        choices = { '默认安全位', '左上', '左中', '关闭' }, default = 1,
-        description = '避开左侧 Objective Tracker 第 7–8 行重叠：默认安全位位于左中下方空白区。',
+        type = 'choice', label = EN_MENU and 'Latency Position' or '延迟显示位置', mod = MOD, mod_id = MID,
+        choices = EN_MENU and { 'Safe Default', 'Top Left', 'Mid Left', 'Off' } or { '默认安全位', '左上', '左中', '关闭' }, default = 1,
+        description = EN_MENU
+            and 'Choose latency placement to avoid overlapping Objective Tracker rows.'
+            or '避开左侧 Objective Tracker 第 7–8 行重叠：默认安全位位于左中下方空白区。',
     })
     reg('latency_size', {
-        type = 'slider', label = '延迟文字大小', mod = MOD, mod_id = MID,
+        type = 'slider', label = EN_MENU and 'Latency Text Size' or '延迟文字大小', mod = MOD, mod_id = MID,
         min = 8, max = 32, step = 1, default = (CFG.latency and CFG.latency.size) or 13,
-        description = 'RTT 文字的字号（参考像素）；只影响延迟文字，不影响主 HUD。',
+        description = EN_MENU and 'Reference font size for RTT latency readout.' or 'RTT 文字的字号（参考像素）；只影响延迟文字，不影响主 HUD。',
     })
 
 
@@ -2842,8 +2949,8 @@ local function register_settings()
         if type(v) == 'string' then
             local low = v:lower()
             if low == 'off' or v == '关闭' then return 'off' end
-            if low == 'sfx' or v == '仅提示音' then return 'sfx' end
-            if low == 'td2' or v:find('ISAC', 1, true) then return 'td2' end
+            if low == 'sfx' or low == 'sfx only' or v == '仅提示音' then return 'sfx' end
+            if low == 'td2' or low:find('isac', 1, true) then return 'td2' end
         end
         return current
     end
@@ -2890,10 +2997,26 @@ local function register_settings()
         end
         if type(v) == 'string' then
             local low = v:lower()
-            if low == 'safe' or v == '默认安全位' then return 'safe' end
-            if low == 'top_left' or v == '左上' then return 'top_left' end
-            if low == 'mid_left' or v == '左中' then return 'mid_left' end
+            if low == 'safe' or low == 'safe default' or v == '默认安全位' then return 'safe' end
+            if low == 'top_left' or low == 'top left' or v == '左上' then return 'top_left' end
+            if low == 'mid_left' or low == 'mid left' or v == '左中' then return 'mid_left' end
             if low == 'off' or v == '关闭' then return 'off' end
+        end
+        return current
+    end
+    local function ui_lang_choice(v, current)
+        local n = tonumber(v)
+        if n then
+            n = math.floor(n)
+            if n == 1 then return 'en' end
+            if n == 2 then return 'bi' end
+            if n == 3 then return 'zh' end
+        end
+        if type(v) == 'string' then
+            local low = v:lower()
+            if low == 'en' or low:find('english', 1, true) then return 'en' end
+            if low == 'bi' or low:find('bilingual', 1, true) or v:find('双语', 1, true) then return 'bi' end
+            if low == 'zh' or low:find('chinese', 1, true) or v:find('中文', 1, true) then return 'zh' end
         end
         return current
     end
@@ -2905,6 +3028,8 @@ local function register_settings()
             if key=='cue_volume' or key=='voice_volume' then
                 local def=(key=='cue_volume') and 30 or 40
                 CFG[key]=math.max(0,math.min(100,tonumber(v) or def))
+            elseif key=='ui_lang' then
+                CFG.ui_lang=ui_lang_choice(v,CFG.ui_lang or 'bi')
             elseif key=='voice_mode' then
                 CFG.voice_mode=voice_mode_choice(v,CFG.voice_mode or 'td2')
             elseif key=='manny_chatter' then
@@ -2931,7 +3056,7 @@ local function register_settings()
         apply(getv(key,nil))
         watch(key,apply)
     end
-    for _,key in ipairs({'immersive','edge_strength','voice_mode','voice_volume','cue_volume',
+    for _,key in ipairs({'ui_lang','immersive','edge_strength','voice_mode','voice_volume','cue_volume',
         'manny_easter','manny_chatter','radio_ext','easter_banter','easter_freq',
         'jammer_alert','comms_subtitles','hitmarker','warn_badge',
         'signal_loss','landmarks','landmark_range','reduce_motion','double_time','anchor_assist'}) do bind_terminal(key) end
@@ -3008,10 +3133,11 @@ local function register_settings()
 
     -- 1.0.67：文字描边粗细（关 / 细 / 标准），用来在游戏里对比性能与观感
     local to_ok = reg('text_outline', {
-        type = 'choice', label = '文字描边', mod = MOD, mod_id = MID,
-        choices = { '关', '单阴影', '标准' }, default = (tonumber(CFG.text_outline) or 2) + 1,
-        description = 'HUD 文字的黑色描边：标准 = 每条字画 5 次（4 向描边 + 正文）；'
-            .. '单阴影 = 2 次，省性能；关 = 1 次，最省但字会变糊。改完立刻生效。',
+        type = 'choice', label = EN_MENU and 'Text Outline' or '文字描边', mod = MOD, mod_id = MID,
+        choices = EN_MENU and { 'OFF', 'Shadow', 'Full' } or { '关', '单阴影', '标准' }, default = (tonumber(CFG.text_outline) or 2) + 1,
+        description = EN_MENU
+            and 'Outline mode for native HUD text (Full / Shadow / OFF).'
+            or 'HUD 文字的黑色描边：标准 = 每条字画 5 次（4 向描边 + 正文）；单阴影 = 2 次，省性能；关 = 1 次，最省但字会变糊。改完立刻生效。',
     })
     log('settings: register text_outline=' .. tostring(res.text_outline))
     watch('text_outline', function(v)
@@ -3028,10 +3154,11 @@ local function register_settings()
 
     -- 1.0.57：弹药卡上方的「射击模式卡」总开关
     local wm_ok = reg('wm_card', {
-        type = 'choice', label = '射击模式卡', mod = MOD, mod_id = MID,
-        choices = { '开', '关' }, default = (CFG.wm_card ~= false) and 1 or 2,
-        description = '弹药卡上方那张卡：显示当前开火模式（自动 / 半自动 / 三连发 / 安全 / 不安全）'
-            .. '和弹种（穿甲 / 高射 / 飞镖 / 眩晕…）。关 = 整张卡不显示，其余 HUD 不受影响。',
+        type = 'choice', label = EN_MENU and 'Weapon Mode Card' or '射击模式卡', mod = MOD, mod_id = MID,
+        choices = EN_MENU and { 'ON', 'OFF' } or { '开', '关' }, default = (CFG.wm_card ~= false) and 1 or 2,
+        description = EN_MENU
+            and 'Show the compact fire-mode / ammo-type / zeroing strip above the ammo tile.'
+            or '弹药卡上方那张卡：显示当前开火模式（自动 / 半自动 / 三连发 / 安全 / 不安全）和弹种（穿甲 / 高射 / 飞镖 / 眩晕…）。关 = 整张卡不显示，其余 HUD 不受影响。',
     })
     log('settings: register wm_card=' .. tostring(wm_ok))
     watch('wm_card', function(v)
@@ -4622,9 +4749,22 @@ local function enemy_key(e)
     return 's' .. tostring(e.semantic_id or e.name or 'x')
 end
 
--- 优先用 BFV/Enemy HP HUD 的 zh_hans 表；查不到时给“敌人”，不显示英文内部名。
+-- 优先用 BFV/Enemy HP HUD 的 zh_hans 表；en 模式返回英文语义名。
 local function enemy_name(e)
     local sem = tostring(e.sem or e.semantic_id or '')
+    if CFG.ui_lang == 'en' then
+        local dn = e.display_name
+        if type(dn) == 'string' and dn ~= '' and not dn:find('[\128-\255]') then return dn end
+        if type(e.name) == 'string' and e.name ~= '' and not e.name:find('[\128-\255]') then
+            return (e.name:gsub('_', ' '))
+        end
+        if sem ~= '' then
+            local tail = sem:match('([^/]+)$') or sem
+            tail = tail:gsub('_base$', ''):gsub('_standard$', ''):gsub('_v%d+$', ''):gsub('_%d+$', ''):gsub('_', ' ')
+            if tail ~= '' then return tail:upper() end
+        end
+        return 'HOSTILE'
+    end
     if ENEMY_SEM_ZH and sem ~= '' and ENEMY_SEM_ZH[sem] then return ENEMY_SEM_ZH[sem] end
     if ENEMY_STRUCT_SEM and sem ~= '' then
         local tail = sem:match('([^/]+)$') or sem
@@ -7094,11 +7234,12 @@ function M.wm_update(now)
         log('wm: decode ' .. tag)
     end
     local parts = {}
-    if dec.mode then parts[#parts + 1] = M.WM_LABEL[dec.mode] or dec.mode end
-    if dec.ammo then parts[#parts + 1] = M.WM_LABEL[dec.ammo] or dec.ammo end
+    local use_en = (CFG.ui_lang == 'en')
+    if dec.mode then parts[#parts + 1] = use_en and dec.mode or (M.WM_LABEL[dec.mode] or dec.mode) end
+    if dec.ammo then parts[#parts + 1] = use_en and dec.ammo or (M.WM_LABEL[dec.ammo] or dec.ammo) end
     S.wm_text = (#parts > 0) and table.concat(parts, ' ') or nil
-    S.wm_mode = dec.mode and (M.WM_LABEL[dec.mode] or dec.mode) or nil
-    S.wm_ammo = dec.ammo and (M.WM_LABEL[dec.ammo] or dec.ammo) or nil
+    S.wm_mode = dec.mode and (use_en and dec.mode or (M.WM_LABEL[dec.mode] or dec.mode)) or nil
+    S.wm_ammo = dec.ammo and (use_en and dec.ammo or (M.WM_LABEL[dec.ammo] or dec.ammo)) or nil
     S.wm_zero = dec.zero
 end
 

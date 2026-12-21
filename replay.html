@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DivisionHUD 2.4.1 · 动效回放</title>
+<style>
+*{box-sizing:border-box}body{background:#14171a;color:#e8edef;font:16px/1.5 "Microsoft YaHei UI",sans-serif;margin:0}
+main{max-width:1210px;margin:5vh auto;padding:24px}h1{font-size:26px;font-weight:500;margin:6px 0 20px}
+small{font:14px monospace;letter-spacing:2px;color:#ff9939}
+.section,.tools{display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+button,select{border:1px solid #495057;border-radius:3px;padding:8px 13px;color:#e8edef;background:#22272c;font:inherit;cursor:pointer}
+button:hover,button:focus,select:hover{border-color:#f49335}#play{color:#1b1c1d;background:#ff9830;border:none;min-width:90px}
+section{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:20px}
+figure{margin:0}figcaption{border-top:2px solid #66747d;padding:9px 0;color:#bec9ce}
+figure+figure figcaption{border-color:#ff932a;color:white}
+.stage{display:grid;place-items:center;position:relative;aspect-ratio:16/9;background:linear-gradient(128deg,transparent 35%,#ffffff19 35%,#ffffff19 53%,transparent 53%),var(--base,#556067)}
+img{width:84.375%;position:relative}#rim,#oldrim{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}#seek{width:100%;accent-color:#ff922d;margin:23px 0}
+#time{font:17px monospace;color:#ffae62}p{color:#aab7bf}nav{display:flex;flex-wrap:wrap;gap:9px;margin:30px 0 10px}
+nav button{font-size:14px}#scene{font-size:19px}#detail{max-width:830px}
+@media(max-width:760px){section{grid-template-columns:1fr}main{margin:0;padding:16px}.tools{gap:6px}button,select{font-size:14px}}
+</style>
+<main>
+<div class="section"><header><small>DIVISION HUD   /   2.4.1</small><h1>腰侧终端 · 动效回放</h1></header>
+<div class="tools"><select id="mode" aria-label="右侧版本"><option value="1">沉浸式终端</option><option value="2">减少动态</option></select>
+<select id="bg" aria-label="背景"><option value="#556067">阴天</option><option value="#c4cbd1">雪地</option><option value="#28272a">夜间</option><option value="#a95a32">火光</option></select></div></div>
+<section><figure><figcaption>2.3.0　旧版</figcaption><div class="stage"><canvas id="oldrim" width="512" height="256"></canvas><img id="old" alt="经典腰侧界面"></div></figure>
+<figure><figcaption id="version">2.4.1　沉浸式终端</figcaption><div class="stage"><canvas id="rim" width="512" height="256"></canvas><img id="fresh" alt="新版腰侧界面"></div></figure></section>
+<input id="seek" type="range" min="0" max="239" value="24" aria-label="帧">
+<div class="section"><div class="tools"><button id="play">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button><select id="rate" aria-label="速度"><option>1</option><option>0.5</option><option>0.25</option></select> ×</div><span id="time"></span></div>
+<nav id="jumps"></nav><div id="scene"></div><p id="detail"></p>
+<p>两版均运行安装包中的 Lua，使用相同模拟数据。腰侧局部放大，边缘等比展示，中文采用本地替代字形。背景色用于对照可读性。</p>
+</main>
+<script>
+const [pics,frames,texture]=/*DATA*/;
+const mask=new Image();
+let alpha=null;
+mask.onload=()=>{const c=el('rim').getContext('2d');c.drawImage(mask,0,0);alpha=c.getImageData(0,0,512,256).data;show(frame)};
+mask.src='data:image/png;base64,'+texture;
+function tintRim(id,color){
+ if(!alpha)return;
+ const c=el(id).getContext('2d'), img=c.createImageData(512,256), d=img.data;
+ for(let i=0;i<d.length;i+=4){d[i]=color[0];d[i+1]=color[1];d[i+2]=color[2];d[i+3]=color[3]*alpha[i]/255}
+ c.putImageData(img,0,0)
+}
+const el=id=>document.getElementById(id);
+const events=[[0,'接近设施','移动雷达 · 先显示表盘，扫光带出名称，下方细线指示余时。'],[1,'呼叫','呼叫预估和冷却同时进行。'],[2,'60% 低血','文字立即让位，细线在 0.16 秒内收回，琥珀色警示接替。'],[3,'30% 濒危','红色脉冲和错行加强，中央保持透明。'],[4.3,'48% 恢复','回到琥珀色，停止濒危错行。'],[5.1,'21% 再次受伤','恢复中断，重新进入濒危。'],[5.8,'86% 脱险','边缘在 0.32 秒内淡出。'],[6.2,'就绪','第四格出现就绪柔光。'],[7,'死亡','两版都直接清屏。'],[7.5,'复活','复活后没有旧的警示效果。']];
+let frame=24, playing=false, start=0;
+function show(n){
+ frame=(n+240)%240; el('seek').value=frame;
+ el('old').src='data:image/webp;base64,'+pics[frames[frame][0]];
+ el('fresh').src='data:image/webp;base64,'+pics[frames[frame][+el('mode').value]];
+ tintRim('oldrim',frames[frame][3]);
+ tintRim('rim',frames[frame][3+Number(el('mode').value)]);
+ el('time').textContent=(frame/30).toFixed(2)+' / 8.00 s　'+(frame+1)+' / 240';
+ const e=events.filter(a=>a[0]<=frame/30).pop();el('scene').textContent=e[1];el('detail').textContent=e[2];
+}
+function stop(){playing=false;el('play').textContent='播放'}
+function go(n){stop();show(n)}
+function resume(){playing=true;start=performance.now()-frame*1000/(30*+el('rate').value);el('play').textContent='暂停'}
+function update(now){if(playing){const f=Math.floor((now-start)*0.03*+el('rate').value)%240;if(f!==frame)show(f)}requestAnimationFrame(update)}
+el('mode').onchange=()=>{el('version').textContent='2.4.1　'+el('mode').selectedOptions[0].textContent;show(frame)};
+el('rate').onchange=()=>{if(playing)resume()};
+el('bg').onchange=()=>document.body.style.setProperty('--base',el('bg').value);
+el('seek').oninput=e=>go(+e.target.value);el('prev').onclick=()=>go(frame-1);el('next').onclick=()=>go(frame+1);
+el('play').onclick=()=>playing?stop():resume();
+for(const [t,name] of events){let b=document.createElement('button');b.textContent=name;b.onclick=()=>go(t===0?24:Math.ceil(t*30)+1);el('jumps').appendChild(b)}
+show(frame);requestAnimationFrame(update)
+</script></html>

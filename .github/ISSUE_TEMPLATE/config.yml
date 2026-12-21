@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installation & Downloads (Releases)
+    url: https://github.com/amitsom1212/DIVIhud/releases
+    about: Check the latest release notes and MDL3.6 / HD2 Data Hub requirements before opening an issue.

@@ -1,0 +1,320 @@
+"""Build Arsenal ZIPs for DIVIhud 2.7.1 (EN/BI toggle + pure-English public ZIP + MITNC-1.0)."""
+import argparse
+import hashlib
+import importlib.util
+import json
+import shutil
+import struct
+import zipfile
+from pathlib import Path
+
+from build_voice_subs import build_subs
+from build_voice_td2 import build_all as build_voice_assets
+from asset_pipeline import SURFACES, generate_surfaces
+from generate_assets import ICONS, PLATES, generate, lua_metrics, resolve_font
+from local_config import get_path
+
+ROOT = Path(__file__).resolve().parent
+BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
+OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.7.1.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.7.1-public.zip"
+WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
+BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
+BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
+MOD = "mods/local/division_hud"
+VERSION = "2.7.1"
+
+spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
+gui_assets = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gui_assets)
+PATCH = "data/" + gui_assets.ARCHIVE
+GPU = PATCH + ".gpu_resources"
+STREAM = PATCH + ".stream"
+
+HEADER = struct.Struct("<III20sQQ24s")
+TYPE = struct.Struct("<IIQIIII")
+ROW = struct.Struct("<7Q6I")
+
+
+def read_zip(path):
+    with zipfile.ZipFile(path) as archive:
+        if archive.testzip() is not None:
+            raise ValueError(f"CRC check failed: {path}")
+        return {item.replace("\\", "/"): archive.read(item) for item in archive.namelist()}
+
+
+def records(data, gpu):
+    magic, type_count, count, _, size, _, _ = HEADER.unpack_from(data)
+    if magic != 0xF0000011 or size != len(data):
+        raise ValueError("Unexpected MDL3 patch header")
+    type_end = HEADER.size + type_count * TYPE.size
+    for i in range(count):
+        row = ROW.unpack_from(data, type_end + i * ROW.size)
+        name, kind, offset, stream_offset, goff, _, _, length, stream_length, glength, _, _, _ = row
+        if stream_offset or stream_length or offset + length > len(data) or goff + glength > len(gpu):
+            raise ValueError(f"Unsupported or truncated resource {name:016x}")
+        yield (kind, name), (row, data[offset:offset + length], gpu[goff:goff + glength])
+
+
+def merge(base, extension):
+    original = dict(records(base[PATCH], base[GPU]))
+    added = dict(records(extension[PATCH], extension[GPU]))
+    lua = (gui_assets.LUA_TYPE, gui_assets.resource_hash(MOD))
+    if not original.keys() & added.keys() == {lua} or base[STREAM] or extension[STREAM]:
+        raise ValueError("Expected only the original Lua resource to be replaced")
+
+    combined = original | added
+    data, gpu = gui_assets.make_archive(
+        (kind, name, payload, pixels) for (kind, name), (_, payload, pixels) in combined.items()
+    )
+    _, type_count, _, *_ = HEADER.unpack_from(data)
+    patched = bytearray(data)
+    start = HEADER.size + TYPE.size * type_count
+    original_types = {}
+    for at in range(HEADER.size, start, TYPE.size):
+        entry = TYPE.unpack_from(base[PATCH], at)
+        original_types[entry[2]] = entry
+    for at in range(HEADER.size, start, TYPE.size):
+        generated = TYPE.unpack_from(data, at)
+        entry = list(original_types[generated[2]])
+        entry[4] = generated[4]
+        TYPE.pack_into(patched, at, *entry)
+    for i, (key, (row, _, _)) in enumerate(records(data, gpu)):
+        previous = original.get(key)
+        if previous is not None:
+            preserved = list(previous[0])
+            for index in (2, 4, 7, 9, 12):
+                preserved[index] = row[index]
+            ROW.pack_into(patched, start + i * ROW.size, *preserved)
+    return bytes(patched), gpu
+
+
+def legacy_images():
+    return [f"{MOD}/img/{prefix}{i}" for prefix, count in (("s", 153), ("b", 20))
+            for i in range(1, count + 1)]
+
+
+VOICE_FILES = (
+    "voice_sfx.lua",
+    "voice_td2.lua",
+    "voice_manny.lua",
+    "voice_vo_ext.lua",
+    "voice_radio_ext.lua",
+    "voice_easter.lua",
+    "voice_dur.lua",
+    "voice_manifest.json",
+)
+
+
+def ensure_voice_assets(rebuild=False):
+    files = [WORK / name for name in VOICE_FILES]
+    if rebuild or not all(p.exists() for p in files):
+        build_voice_assets(WORK, rebuild_all=rebuild)
+    subs_path = WORK / "voice_subs.lua"
+    if rebuild or not subs_path.exists():
+        build_subs(WORK)
+    return {
+        name: (WORK / name).read_text(encoding="utf-8")
+        for name in (
+            "voice_sfx.lua", "voice_td2.lua", "voice_manny.lua",
+            "voice_vo_ext.lua", "voice_radio_ext.lua", "voice_easter.lua",
+            "voice_dur.lua", "voice_subs.lua",
+        )
+    }
+
+
+def compile_source(metrics, rebuild_voice=False, font_profile="borda"):
+    main = (ROOT / "src/division_hud.lua").read_text(encoding="utf-8")
+    profile = (font_profile or "borda").lower()
+    lang_marker = "--[[default_ui_lang]] 'bi'"
+    menu_marker = "--[[en_menu]] false"
+    assert main.count(lang_marker) == 1, "Missing or duplicated default_ui_lang marker"
+    assert main.count(menu_marker) == 1, "Missing or duplicated en_menu marker"
+    main = main.replace(lang_marker, "'en'" if profile == "ofl" else "'bi'")
+    main = main.replace(menu_marker, "true" if profile == "ofl" else "false")
+    waist = (ROOT / "src/waist.lua").read_text(encoding="utf-8")
+    waist = waist.replace("-- @terminal", (ROOT / "src/terminal.lua").read_text(encoding="utf-8"))
+    cue = (ROOT / "src/cue.lua").read_text(encoding="utf-8")
+    voice = ensure_voice_assets(rebuild=rebuild_voice)
+    for marker, filename in (
+        ("-- @voice_sfx", "voice_sfx.lua"),
+        ("-- @voice_td2", "voice_td2.lua"),
+        ("-- @voice_manny", "voice_manny.lua"),
+        ("-- @voice_vo_ext", "voice_vo_ext.lua"),
+        ("-- @voice_radio_ext", "voice_radio_ext.lua"),
+        ("-- @voice_easter", "voice_easter.lua"),
+        ("-- @voice_dur", "voice_dur.lua"),
+        ("-- @voice_subs", "voice_subs.lua"),
+    ):
+        assert cue.count(marker) == 1, f"Missing or duplicated cue marker: {marker}"
+        cue = cue.replace(marker, voice[filename].rstrip())
+    assert main.count("-- @cue") == 1
+    main = main.replace("-- @cue", cue)
+    for module in ("materials", "motion", "places", "hologram"):
+        marker = "-- @" + module
+        assert main.count(marker) == 1
+        main = main.replace(marker, (ROOT / "src" / (module + ".lua")).read_text(encoding="utf-8"))
+    mapping = (ROOT / "src/stratagem_icons.lua").read_text(encoding="utf-8")
+    if (main.count("-- @waist") != 1 or main.count("-- @stratagem_icons") != 1
+            or waist.count("--[[glyph_metrics]] {}") != 1):
+        raise ValueError("Missing or duplicated renderer source marker")
+    main = main.replace("-- @stratagem_icons", mapping)
+    return main.replace("-- @waist", waist.replace("--[[glyph_metrics]] {}", lua_metrics(metrics)))
+
+
+def _sanitize_public_text(text):
+    return (
+        text.replace("`borda`（默认）：Borda Medium，产出 `DIVIhud-2.7.0.zip`；", "默认构建参数已切换为开源合规字体。")
+        .replace("`--font-profile borda | ofl`", "`--font-profile ofl`")
+        .replace("--font-profile borda | ofl", "--font-profile ofl")
+        .replace("--font-profile borda", "--font-profile ofl")
+        .replace("Borda Medium", "Rajdhani (SIL OFL 1.1)")
+        .replace("Borda", "Rajdhani (SIL OFL 1.1)")
+        .replace("borda", "ofl")
+    )
+
+
+def build(output=None, rebuild_voice=False, font_profile="borda"):
+    profile = (font_profile or "borda").lower()
+    if output is None:
+        output = OUTPUT_PUBLIC if profile == "ofl" else OUTPUT
+    if output.resolve() == BASE_ZIP.resolve():
+        raise ValueError("The output must be different from the original ZIP")
+    _, ofl_license = resolve_font(profile)
+
+    work = WORK / f"generated_{profile}"
+    metrics = generate(work, font_profile=profile)
+    generate_surfaces(work)
+    lua_src = compile_source(metrics, rebuild_voice=rebuild_voice, font_profile=profile)
+    lua_path = WORK / f"division_hud_{profile}.lua"
+    lua_path.write_text(lua_src, encoding="utf-8", newline="\n")
+    (WORK / "division_hud.lua").write_text(lua_src, encoding="utf-8", newline="\n")
+
+    font_images = [work / f"glyph_{ord(char):03}.png" for char in metrics]
+    pictures = font_images + [work / f"{name}.png" for name in (*PLATES, *ICONS, *SURFACES)]
+    pictures += sorted((ROOT / "artwork").glob("sg_*.png"))
+    compiled = WORK / f"official_{profile}"
+    if compiled.exists():
+        shutil.rmtree(compiled)
+    gui_assets.main(["--mod", MOD, "--out", str(compiled), "--lua", str(lua_path),
+                     *(str(path) for path in pictures)])
+    extension = {name: (compiled / name).read_bytes() for name in (PATCH, GPU, STREAM)}
+
+    base = read_zip(BASE_ZIP)
+    patched, gpu = merge(base, extension)
+    manifest = json.loads(base["manifest.json"])
+    manifest["Version"] += 15
+    mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
+    if profile == "ofl":
+        manifest["Name"] = f"DIVIhud {VERSION} Public (MDL3)"
+        manifest["Description"] = (
+            "TD2-styled tactical HUD overlay for Helldivers 2 (Public Edition, pure English default, "
+            "switchable in-game to Bilingual EN+ZH or Chinese). Features sharp etched frosted glass plates, "
+            "15-segment 5|5|5 health bar, 5|5 squad overlay, stratagem ready pulses, enemy armor bars, "
+            "hitmarkers, safe lower mid-left latency placement, and a 6-namespace SHD Joint Tactical Channel "
+            "(177 TD2 voice/SFX clips, 168 captions, Shuffle Bag, idle banter, friendly-fire alerts). "
+            "Typeface: Rajdhani (SIL OFL 1.1). License: MITNC-1.0 (MIT + NO CLAUDE; third-party game assets "
+            "belong to Ubisoft/Massive and Arrowhead/SIE). Original HUD concept credited to @肥仔Aigo_Channel (Bilibili). "
+            "Requires MDL3.6 3.6.0-dev.1 and HD2 Data Hub 0.7.5."
+        )
+        manifest["Options"][0]["Name"] = "DIVIhud Public"
+        manifest["Options"][0]["Description"] = (
+            f"DIVIhud {VERSION} Public - Pure English Default / Rajdhani (SIL OFL 1.1) / 177 TD2 Audio Clips / MITNC-1.0"
+        )
+        changelog_en = (
+            f"# {VERSION} (DIVIhud Public)\n\n"
+            "- Added in-game HUD / Subtitle Language switch (`ui_lang`: English / Bilingual EN+ZH / Chinese), "
+            "defaulting to pure English in the Public Edition across subtitles, speaker tags, warning badges, "
+            "POI discovery cards, weapon mode cards, enemy health bars, and MDL Settings.\n"
+            "- Added compact auto-wrapping layout for pure-English comms subtitles (single/two-line adaptive height).\n"
+            "- Replaced all public package metadata and docs (`manifest.json`, `README.md`, `CHANGELOG.md`, `POI_LIST.md`) "
+            "with pure English documentation; original HUD concept credited to @肥仔Aigo_Channel (Bilibili).\n"
+            "- Added `licenses/MITNC-1.0.txt` (MIT + NO CLAUDE, NOT non-commercial) alongside `licenses/OFL.txt` "
+            "and `licenses/Pixel-Tactical-HUD.txt`.\n\n"
+            "# 2.7.0\n\n"
+            "- Expanded SHD Joint Tactical Channel to 6 namespaces / 177 TD2 MS-ADPCM clips (8 voices) and 168 captions "
+            "across 9 speakers with Shuffle Bag non-repeat selection, 4-level priority preemption, friendly-fire P0 alerts, "
+            "60s/120s tiered idle ladder, and Kelso/Keener fish-tacos continuity.\n"
+            "- Added Safe Default latency placement to avoid overlapping Objective Tracker rows, plus `Latency Position` setting.\n"
+            "- Added dual-font build pipeline (`Rajdhani`, SIL OFL 1.1 for Public Edition).\n\n"
+            "# 2.6.3\n\n"
+            "- Restrained 90-degree etched frosted glass plates (`td2_body` 46%, `td2_slot` 51%, `td2_comms` 54%) "
+            "and rectangular `5|5|5` player HP / `5|5` squad health bar grouping with exact vanilla squad mask alignment.\n\n"
+            "# 2.6.1\n\n"
+            "- Centered big ready stratagem icons (no `RDY`), concurrent `slot.join` flash pulses, "
+            "`SINK x` heat weapon sub readout, `Places.nearest` 0.35s throttle + 8m hysteresis, and Manny Ortega radio namespace.\n\n"
+            "# 2.6.0\n\n"
+            "- Rebranded to DIVIhud with sharp TD2 layout, 3-layer top bar stack, 4.0s blue stim window, "
+            "right-aligned comms subtitle box, warning badges, and crosshair hitmarkers.\n\n"
+            "# 2.5.0\n\n"
+            "- Added Phase 1 TD2 ISAC scene audio (64 clips) and 150m/165m stratagem jammer hysteresis zones.\n\n"
+            "# 2.0.0 - 2.4.1\n\n"
+            "- Added 76-rule nearby POI detection, low-HP signal interference, unified motion timeline, "
+            "multiplayer session safeguards, and pure Lua 5.1 verification.\n"
+        )
+        members = {
+            PATCH: patched, GPU: gpu, STREAM: base[STREAM],
+            "manifest.json": (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+            "README.md": (ROOT / "README_PUBLIC.md").read_bytes(),
+            "POI_LIST.md": (ROOT / "POI_LIST.md").read_bytes(),
+            "CHANGELOG.md": changelog_en.encode("utf-8"),
+            "licenses/MITNC-1.0.txt": mitnc_bytes,
+            "licenses/Pixel-Tactical-HUD.txt": (ROOT / "reference/Pixel-Tactical-HUD.txt").read_bytes(),
+            "licenses/OFL.txt": ofl_license.read_bytes(),
+        }
+    else:
+        manifest["Name"] = f"DIVIhud {VERSION} (MDL3)"
+        manifest["Description"] = (
+            "TD2 联合战术频道版（基于 2.7.0 基线，视觉/玻璃/5|5|5 血槽/177 条音频零改动）："
+            "新增「语言 / Language」一键切换（默认双语 EN+ZH，可切纯英文或仅中文），"
+            "并随包落盘 MITNC-1.0 协议（MIT + NO CLAUDE）。需要 MDL3.6 3.6.0-dev.1 和 HD2 Data Hub 0.7.5。"
+        )
+        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · 双语/纯英文切换 / 177条SHD语音 / MITNC-1.0"
+        changelog_zh = (
+            f"# {VERSION} (DIVIhud)\n\n"
+            "语言切换、public 包纯英化与 MITNC-1.0 协议落盘（基于 2.7.0 基线，视觉/玻璃/5|5|5 血槽/177 条音频零改动）：\n"
+            "- 新增「语言 / Language」设置项（ui_lang：纯英文 / 双语 EN+ZH / 仅中文），自用版默认双语，public 版默认纯英文；\n"
+            "- 纯英文模式下：字幕栏隐藏中文后缀并自适应单/双行紧凑高度、警告角标/兴趣点闪回（76 条英文短名）/武器模式卡/敌人血条全部输出纯英文；\n"
+            "- DIVIhud-2.7.1-public.zip 全部文档与元数据纯英化（POI_LIST.md 替代 兴趣点清单.md），并新增零 CJK 硬断言；\n"
+            "- 双包随附 licenses/MITNC-1.0.txt（MIT + NO CLAUDE，非 Non-Commercial）与第三方游戏资产版权声明。\n\n"
+            "# 2.7.0 (DIVIhud)\n\n"
+            "SHD 联合战术频道扩容与双字体发布（6 命名空间 / 177 条纯净全境2 MS-ADPCM 语音、168 条双语字幕、Shuffle Bag、307 ms 延迟安全空位）。\n\n"
+            "# 2.6.3 (DIVIhud)\n\n"
+            "克制收官微调：回归 2.5.0 克制蚀刻磨砂玻璃 + 克制 5|5|5 与 5|5 直角分组血槽。\n\n"
+        )
+        members = {
+            PATCH: patched, GPU: gpu, STREAM: base[STREAM],
+            "manifest.json": (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+            "README.md": BORDA_README.read_bytes(),
+            "兴趣点清单.md": BORDA_POI_LIST.read_bytes(),
+            "CHANGELOG.md": (changelog_zh + base["CHANGELOG.md"].decode("utf-8")).encode("utf-8"),
+            "licenses/MITNC-1.0.txt": mitnc_bytes,
+            "licenses/Pixel-Tactical-HUD.txt": (ROOT / "reference/Pixel-Tactical-HUD.txt").read_bytes(),
+        }
+
+    images_txt = (
+        (compiled / "images.txt").read_text(encoding="utf-8")
+        + "".join(f"{name}  (material id {gui_assets.resource_hash(name):016x})\n"
+                  for name in legacy_images())
+    )
+    (WORK / f"images_{profile}.txt").write_text(images_txt, encoding="utf-8")
+    (WORK / "images.txt").write_text(images_txt, encoding="utf-8")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(output, "w") as archive:
+        for name, content in sorted(members.items()):
+            info = zipfile.ZipInfo(name, (2026, 12, 21, 0, 0, 0))
+            archive.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    print(f"{output} ({output.stat().st_size:,} bytes) [font={profile}]")
+    print(f"SHA-256 {hashlib.sha256(output.read_bytes()).hexdigest()}")
+    return output
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--font-profile", choices=("borda", "ofl"), default="borda")
+    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--rebuild-voice", action="store_true", help="Re-transcode all 177 voice clips from source")
+    args = parser.parse_args()
+    build(args.output, rebuild_voice=args.rebuild_voice, font_profile=args.font_profile)

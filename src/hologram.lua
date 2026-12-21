@@ -87,9 +87,16 @@ do
         local label = quiet and 1 or Motion.ease((t - 0.22) / 0.16) * Motion.ease((remain - 0.28) / 0.16)
         if label > 0.01 then
             local la = math.floor(alpha * label)
-            local title_sz = fit_size(pt.name, 16 * s, tw, 17 * s)
-            text(pt.name, tx, y + 6 * s, title_sz, TD2_WHITE, la)
-            Waist.glyph(icon[2], tx, y + 25 * s, 11 * s, TD2_WHITE, math.floor(la * 0.92), 'left', tw, true)
+            if CFG.ui_lang == 'en' then
+                local en_title = (pt.kind and Places.en_names and Places.en_names[pt.kind]) or icon[2] or 'SIGNAL'
+                local en_sub = HIGH_PRIO_KIND[pt.kind] and 'OBJECTIVE NEARBY' or 'FACILITY DETECTED'
+                Waist.glyph(en_title, tx, y + 7 * s, 14 * s, TD2_WHITE, la, 'left', tw, true)
+                Waist.glyph(en_sub, tx, y + 25 * s, 10.5 * s, TD2_WHITE, math.floor(la * 0.88), 'left', tw, true)
+            else
+                local title_sz = fit_size(pt.name, 16 * s, tw, 17 * s)
+                text(pt.name, tx, y + 6 * s, title_sz, TD2_WHITE, la)
+                Waist.glyph(icon[2], tx, y + 25 * s, 11 * s, TD2_WHITE, math.floor(la * 0.92), 'left', tw, true)
+            end
         end
 
         if not quiet then
@@ -101,13 +108,18 @@ do
     function Hologram.pick_warning(state)
         if CFG.warn_badge == false then return nil end
         local fx = M3.effects
+        local en = CFG.ui_lang == 'en'
         if state.jam_denied then
+            if en then return { key = 'jam_denied', title = 'ACCESS DENIED', desc = 'INSIDE JAMMED ZONE', en = true } end
             return { key = 'jam_denied', title = '访问被拒', desc = '干扰范围内' }
         elseif state.in_jammer then
+            if en then return { key = 'jammer', title = 'WARNING!', desc = 'STRATAGEM JAMMER', en = true } end
             return { key = 'jammer', title = '警告！', desc = '战备干扰区域' }
         elseif state.in_cog then
+            if en then return { key = 'cog', title = 'WARNING!', desc = 'COGNITIVE DISRUPTOR', en = true } end
             return { key = 'cog', title = '警告！', desc = '认知干扰区域' }
         elseif fx and fx.critical and state.valid_hp ~= false then
+            if en then return { key = 'critical', title = 'WARNING!', desc = 'VITAL SIGNS CRITICAL', en = true } end
             return { key = 'critical', title = '警告！', desc = '生命体征危急' }
         end
         return nil
@@ -143,7 +155,12 @@ do
 
         local tx = sq_x + sq + 9 * s
         local tw = w - (tx - x) - 12 * s
-        text(warn.title, tx, y + 6 * s, fit_size(warn.title, 15 * s, tw, 16 * s), TD2_WHITE, alpha)
-        text(warn.desc, tx, y + 23 * s, fit_size(warn.desc, 13 * s, tw, 14 * s), TD2_WHITE, math.floor(alpha * 0.92))
+        if warn.en then
+            Waist.glyph(warn.title, tx, y + 7 * s, 13.5 * s, TD2_WHITE, alpha, 'left', tw, true)
+            Waist.glyph(warn.desc, tx, y + 25 * s, 10.5 * s, TD2_WHITE, math.floor(alpha * 0.92), 'left', tw, true)
+        else
+            text(warn.title, tx, y + 6 * s, fit_size(warn.title, 15 * s, tw, 16 * s), TD2_WHITE, alpha)
+            text(warn.desc, tx, y + 23 * s, fit_size(warn.desc, 13 * s, tw, 14 * s), TD2_WHITE, math.floor(alpha * 0.92))
+        end
     end
 end

@@ -1,0 +1,21 @@
+{
+  "base_zip": "./base/DivisionHUD-1.0.78.zip",
+  "work_dir": "./build",
+  "output_dir": "..",
+  "hunter_ui_spritesheets": "/path/to/hunter/exported_files/images/hunter/baked/ui/spritesheets",
+  "hunter_lowhealth_border": "/path/to/hunter/exported_files/images/hunter/baked/ui/textures/ui_lowhealthborderfx.png",
+  "borda_fonts": [
+    "/path/to/Borda Medium.ttf",
+    "/path/to/Borda.ttf"
+  ],
+  "borda_readme": "./README_PUBLIC.md",
+  "borda_poi_list": "./POI_LIST.md",
+  "voice_csvs": [
+    "/path/to/td2_all_core_transcripts.csv",
+    "/path/to/td2_banter_all_transcripts.csv"
+  ],
+  "voice_root_v": "/path/to/voice_of_division/sounds/hunter/voice/pc/english(us)",
+  "voice_root_m": "/path/to/the_division2_soundfiles",
+  "voice_root_s": "/path/to/sounds_of_division/sounds/sfx",
+  "watch_sfx_rar": "/path/to/first_wave_watch_sfx.rar"
+}

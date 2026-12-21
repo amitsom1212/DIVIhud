@@ -1,0 +1,694 @@
+{
+  "vo_ext": [
+    {
+      "key": "vx_jam_prox",
+      "speaker": "ISAC",
+      "filename": "play_vai_wlk_sv_shd_dzi_0101_shd_shd_1129428.wav",
+      "en": "Transmissions jammed. Proximity coverage only.",
+      "zh": "通讯遭到干扰，仅剩近距覆盖。"
+    },
+    {
+      "key": "vx_lockdown",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_28_001shd_shd_1313823.wav",
+      "en": "Lockdown protocols initiated.",
+      "zh": "封锁协议已启动。"
+    },
+    {
+      "key": "vx_self_destr",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_15_001shd_shd_1313797.wav",
+      "en": "Self-destruct sequence initiated.",
+      "zh": "自毁程序已启动。"
+    },
+    {
+      "key": "vx_sam_inact",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_20_001shd_shd_1313807.wav",
+      "en": "Inactive surface-to-air missiles detected.",
+      "zh": "侦测到未激活防空导弹站。"
+    },
+    {
+      "key": "vx_sam_access",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_17_001shd_shd_1313801.wav",
+      "en": "Accessing surface-to-air missiles.",
+      "zh": "正在接入防空导弹系统。"
+    },
+    {
+      "key": "vx_launch_init",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_21_001shd_shd_1313809.wav",
+      "en": "Initial launch sequence activated.",
+      "zh": "初始发射序列已激活。"
+    },
+    {
+      "key": "vx_launch_go",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_22_001shd_shd_1313811.wav",
+      "en": "Initiating launch sequence.",
+      "zh": "正在启动发射序列。"
+    },
+    {
+      "key": "vx_launch_done",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_25_001shd_shd_1313817.wav",
+      "en": "Launch sequence complete.",
+      "zh": "发射序列完成。"
+    },
+    {
+      "key": "vx_intel_lap",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_23_001shd_shd_1313813.wav",
+      "en": "Intel detected on laptop nearby.",
+      "zh": "附近终端检测到情报。"
+    },
+    {
+      "key": "vx_lnch_con",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_26_001shd_shd_1313819.wav",
+      "en": "Launcher console detected.",
+      "zh": "侦测到发射控制台。"
+    },
+    {
+      "key": "vx_lnch_off",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_27_001shd_shd_1313821.wav",
+      "en": "Launcher disabled.",
+      "zh": "发射器已禁用。"
+    },
+    {
+      "key": "vx_relay_hos",
+      "speaker": "ISAC",
+      "filename": "play_vo_dlc_y7s2_isacp_29_001shd_shd_1313825.wav",
+      "en": "Power relay station controlled by hostiles.",
+      "zh": "电力中继站正由敌方控制。"
+    },
+    {
+      "key": "vx_haz_gas",
+      "speaker": "ISAC",
+      "filename": "play_vai_dlc_tu18_dc_shd_dh3_0101_shd_shd_1240805.wav",
+      "en": "Poison gas detected.",
+      "zh": "侦测到毒气。"
+    },
+    {
+      "key": "vx_haz_elec",
+      "speaker": "ISAC",
+      "filename": "play_vai_dlc_tu18_dc_shd_dh4_0101_shd_shd_1240787.wav",
+      "en": "Electrical hazard simulation activated.",
+      "zh": "电击危险警告。"
+    },
+    {
+      "key": "vx_haz_chem",
+      "speaker": "ISAC",
+      "filename": "play_vai_dlc_tu18_dc_shd_dh5_0101_shd_shd_1240781.wav",
+      "en": "Chemical hazard detected.",
+      "zh": "侦测到化学危害。"
+    },
+    {
+      "key": "vx_haz_emp",
+      "speaker": "ISAC",
+      "filename": "play_vai_dlc_tu18_dc_shd_dh6_0101_shd_shd_1240793.wav",
+      "en": "EMP hazard detected.",
+      "zh": "侦测到电磁脉冲危害。"
+    },
+    {
+      "key": "vx_haz_fire",
+      "speaker": "ISAC",
+      "filename": "play_vai_dlc_tu18_dc_shd_dh7_0101_shd_shd_1240799.wav",
+      "en": "Fire hazard activated.",
+      "zh": "高温燃烧危险警告。"
+    },
+    {
+      "key": "vx_napalm",
+      "speaker": "ISAC",
+      "filename": "play_vai_wlk_sv_shd_rnnc_0101_shd_shd_1144361.wav",
+      "en": "Napalm detected nearby.",
+      "zh": "附近侦测到凝固汽油。"
+    },
+    {
+      "key": "vx_heavy_mun",
+      "speaker": "ISAC",
+      "filename": "play_vai_wlk_sv_shd_had_0101_shd_shd_1144234.wav",
+      "en": "Detected. Heavy munitions.",
+      "zh": "侦测到重型炮火。"
+    },
+    {
+      "key": "vx_nemesis",
+      "speaker": "ISAC",
+      "filename": "play_vai_dlc_tu18_dc_shd_na_0301_shd_shd_1240670.wav",
+      "en": "Nemesis detected.",
+      "zh": "侦测到天敌级威胁。"
+    },
+    {
+      "key": "vx_weak_det",
+      "speaker": "ISAC",
+      "filename": "play_vai_wlk_sv_shd_wpd_0101_shd_shd_1129672.wav",
+      "en": "Weak points detected.",
+      "zh": "侦测到弱点。"
+    },
+    {
+      "key": "vx_armor_vuln",
+      "speaker": "ISAC",
+      "filename": "play_vai_wlk_sv_shd_rceav_0101_shd_shd_1144364.wav",
+      "en": "Hostile armor, vulnerable to attack.",
+      "zh": "敌方装甲脆弱，可集中打击。"
+    },
+    {
+      "key": "vx_adapt_arm",
+      "speaker": "ISAC",
+      "filename": "play_vai_wlk_sv_shd_aaed_0101_shd_shd_1144186.wav",
+      "en": "Adaptive armor detected.",
+      "zh": "侦测到自适应装甲。"
+    },
+    {
+      "key": "vx_no_heal",
+      "speaker": "ISAC",
+      "filename": "play_vai_wlk_sv_shd_arrs_0101_shd_shd_1144228.wav",
+      "en": "Armor reconstruction and first aid suppressed.",
+      "zh": "护甲重构与急救功能受抑。"
+    },
+    {
+      "key": "vx_prio_tgt",
+      "speaker": "ISAC",
+      "filename": "play_vai_sv_shd_ge_gogd_0401_shd_shd_1036755.wav",
+      "en": "Priority target detected.",
+      "zh": "侦测到高优先级目标。"
+    },
+    {
+      "key": "vx_prio_obj",
+      "speaker": "ISAC",
+      "filename": "play_vai_sv_shd_bount_bpoa_0101_shd_shd_1312440.wav",
+      "en": "Priority objective available.",
+      "zh": "高优先级目标已可用。"
+    },
+    {
+      "key": "vx_tk_kill",
+      "speaker": "ISAC",
+      "filename": "play_vai_sv_shd_dz2_dzpk_0201_shd_shd_969350.wav",
+      "en": "A nearby agent has killed another agent.",
+      "zh": "附近特工击杀了另一名特工。"
+    },
+    {
+      "key": "vx_tk_rogue",
+      "speaker": "ISAC",
+      "filename": "play_vai_sv_shd_rog_rnp_0101_shd_shd_969357.wav",
+      "en": "A nearby agent has gone rogue.",
+      "zh": "附近特工已叛变！"
+    },
+    {
+      "key": "vx_ag_disc",
+      "speaker": "ISAC",
+      "filename": "play_vai_sv_shd_team_ttof_0101_shd_shd_1023051.wav",
+      "en": "An agent has disconnected.",
+      "zh": "一名特工已断开连接。"
+    },
+    {
+      "key": "vx_ag_recon",
+      "speaker": "ISAC",
+      "filename": "play_vai_sv_shd_team_tton_0101_shd_shd_1023053.wav",
+      "en": "An agent has reconnected.",
+      "zh": "一名特工已重新连线。"
+    },
+    {
+      "key": "vx_sup_stat",
+      "speaker": "ISAC",
+      "filename": "play_vai_dlc_tu18_dc_shd_ssa_0101_shd_shd_1240921.wav",
+      "en": "Supply station available.",
+      "zh": "补给站已可用。"
+    },
+    {
+      "key": "vx_weak_dst",
+      "speaker": "ISAC",
+      "filename": "play_vai_sv_shd_staup_wpdst_0101_shd_shd_1313849.wav",
+      "en": "Weak point destroyed.",
+      "zh": "弱点已摧毁。"
+    }
+  ],
+  "radio_ext": [
+    {
+      "key": "rx_m_sec_reinf",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_cprea_0101_vhqcoo_dry_1306955.wav",
+      "en": "Agent, secure the area and prepare for reinforcements.",
+      "zh": "特工，守住这片区域，准备迎击敌军增援。"
+    },
+    {
+      "key": "rx_m_cp_back",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_cprea_0201_vhqcoo_dry_1306956.wav",
+      "en": "Take back the control point, Agent.",
+      "zh": "夺回那个控制点，特工。"
+    },
+    {
+      "key": "rx_m_cp_cap",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_cprea_0301_vhqcoo_dry_1306957.wav",
+      "en": "Capture that control point, Agent.",
+      "zh": "拿下那个据点，特工。"
+    },
+    {
+      "key": "rx_m_retal_1",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_disfu_dgene_0101_vhqcoo_dry_1306859.wav",
+      "en": "Agent, enemy forces are moving in to retaliate.",
+      "zh": "特工，敌军正在集结反扑。"
+    },
+    {
+      "key": "rx_m_retal_2",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_disfu_dgene_0201_vhqcoo_dry_1306860.wav",
+      "en": "Agent, hostiles are retaliating.",
+      "zh": "特工，敌方开始反击了。"
+    },
+    {
+      "key": "rx_m_ks_in1",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_ktenc_0101_vhqcoo_dry_1306967.wav",
+      "en": "Kill squad incoming.",
+      "zh": "敌方处决小队逼近。"
+    },
+    {
+      "key": "rx_m_ks_in2",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_ktenc_0201_vhqcoo_dry_1306968.wav",
+      "en": "Watch out, there's a kill squad in the area.",
+      "zh": "小心，附近有敌方精英小队。"
+    },
+    {
+      "key": "rx_m_ks_in3",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_ktenc_0301_vhqcoo_dry_1306969.wav",
+      "en": "Hostile kill squad nearby. Stay alert.",
+      "zh": "敌方突击小队就在附近，保持警戒。"
+    },
+    {
+      "key": "rx_m_ks_ok1",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_ktelm_0101_vhqcoo_dry_1306947.wav",
+      "en": "Kill squad eliminated.",
+      "zh": "敌方小队已全灭。"
+    },
+    {
+      "key": "rx_m_ks_ok2",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_ktelm_0201_vhqcoo_dry_1306948.wav",
+      "en": "Kill squad down.",
+      "zh": "精英小队已放倒。"
+    },
+    {
+      "key": "rx_m_hurry_1",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_mista_0201_vhqcoo_dry_1306943.wav",
+      "en": "Time is of the essence, Agent.",
+      "zh": "时间紧迫，特工。"
+    },
+    {
+      "key": "rx_m_hurry_2",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_mista_0301_vhqcoo_dry_1306944.wav",
+      "en": "You have to move fast, Agent.",
+      "zh": "动作得快点了，特工。"
+    },
+    {
+      "key": "rx_m_maptech",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_mistb_0301_vhqcoo_dry_1306941.wav",
+      "en": "I'm updating your map with intel on their tech.",
+      "zh": "我正把敌方科技情报标到你的地图上。"
+    },
+    {
+      "key": "rx_m_pullback",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_pvret_0201_vhqcoo_dry_1306962.wav",
+      "en": "Pull back, Agent.",
+      "zh": "往后撤，特工。"
+    },
+    {
+      "key": "rx_m_anothday",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_pvret_0301_vhqcoo_dry_1306963.wav",
+      "en": "We'll fight another day, Agent.",
+      "zh": "留得青山在，改日再战，特工。"
+    },
+    {
+      "key": "rx_m_stab_1",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_resuc_0101_vhqcoo_dry_1306964.wav",
+      "en": "The area is stabilized. Good.",
+      "zh": "区域已稳定，干得不错。"
+    },
+    {
+      "key": "rx_m_stab_2",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_resuc_0201_vhqcoo_dry_1306965.wav",
+      "en": "You've secured the area. Thank you, Agent.",
+      "zh": "区域已拿下，谢了特工。"
+    },
+    {
+      "key": "rx_m_civsafe",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_resuc_0301_vhqcoo_dry_1306966.wav",
+      "en": "The civilians are safe for now.",
+      "zh": "平民暂时安全了。"
+    },
+    {
+      "key": "rx_m_overrun",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_rfail_0201_vhqcoo_dry_1306953.wav",
+      "en": "Enemy reinforcements arrived. Area is lost.",
+      "zh": "敌方增援赶到了，阵地失守。"
+    },
+    {
+      "key": "rx_m_pos",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_zorea_0101_vhqcoo_dry_1306934.wav",
+      "en": "You're in position.",
+      "zh": "你已就位。"
+    },
+    {
+      "key": "rx_m_place",
+      "speaker": "MANNY",
+      "filename": "play_vai_dlc_y7s2_retal_vhqcoo_retmo_zorea_0301_vhqcoo_dry_1306936.wav",
+      "en": "This is the place. Secure the area.",
+      "zh": "就是这里，控制这片区域。"
+    },
+    {
+      "key": "rx_k_tgt",
+      "speaker": "KELSO",
+      "filename": "play_vai_sv_vhqage_btf_0101_vhqage_dry_1147205.wav",
+      "en": "Agent, that's the target.",
+      "zh": "特工，就是那个目标。"
+    },
+    {
+      "key": "rx_k_down1",
+      "speaker": "KELSO",
+      "filename": "play_vai_sv_vhqage_btk_0101_vhqage_dry_1147196.wav",
+      "en": "Target down.",
+      "zh": "目标倒下。"
+    },
+    {
+      "key": "rx_k_down2",
+      "speaker": "KELSO",
+      "filename": "play_vai_sv_vhqage_btk_0201_vhqage_dry_1147197.wav",
+      "en": "Target neutralized.",
+      "zh": "目标已清除。"
+    },
+    {
+      "key": "rx_k_near",
+      "speaker": "KELSO",
+      "filename": "play_vai_sv_vhqage_btn_0301_vhqage_dry_1147201.wav",
+      "en": "Heads up, you're approaching the target.",
+      "zh": "注意，你快接近目标了。"
+    },
+    {
+      "key": "rx_k_good1",
+      "speaker": "KELSO",
+      "filename": "play_vai_sv_vhqage_bcp_0101_vhqage_dry_1147202.wav",
+      "en": "You took out another one. Good job, Agent.",
+      "zh": "又解决一个，干得漂亮，特工。"
+    },
+    {
+      "key": "rx_k_good2",
+      "speaker": "KELSO",
+      "filename": "play_vai_sv_vhqage_bcp_0201_vhqage_dry_1147203.wav",
+      "en": "You took out another target. Great work, Agent.",
+      "zh": "又端掉一个目标，太棒了。"
+    },
+    {
+      "key": "rx_d_clear1",
+      "speaker": "DISPATCH",
+      "filename": "play_vai_sv_divdop_acl_0101_divdop_drone_971739.wav",
+      "en": "Hostiles are down. Perimeter is secure.",
+      "zh": "敌军已肃清，周边安全。"
+    },
+    {
+      "key": "rx_d_clear2",
+      "speaker": "DISPATCH",
+      "filename": "play_vai_sv_divdop_acl_0201_divdop_drone_971740.wav",
+      "en": "The area is clear. Move out.",
+      "zh": "区域已清空，继续推进。"
+    },
+    {
+      "key": "rx_d_cpok",
+      "speaker": "DISPATCH",
+      "filename": "play_vai_sv_divdop_cpc_0201_divdop_drone_903824.wav",
+      "en": "Control point secured. Well done.",
+      "zh": "据点已控制，做得好。"
+    },
+    {
+      "key": "rx_d_cpnear",
+      "speaker": "DISPATCH",
+      "filename": "play_vai_sv_divdop_cpn_0201_divdop_drone_903794.wav",
+      "en": "Control point nearby.",
+      "zh": "附近有据点。"
+    },
+    {
+      "key": "rx_p_inb",
+      "speaker": "PILOT",
+      "filename": "play_vai_sv_pil_dzec2_0101_divpil1_heli_903893.wav",
+      "en": "Chopper inbound.",
+      "zh": "撤离机正在赶来。"
+    },
+    {
+      "key": "rx_p_ready",
+      "speaker": "PILOT",
+      "filename": "play_vai_sv_pil_dzecs_0103_divpil3_heli_903887.wav",
+      "en": "Ready for pick up.",
+      "zh": "已就绪，准备接人。"
+    },
+    {
+      "key": "rx_p_done",
+      "speaker": "PILOT",
+      "filename": "play_vai_sv_pil_dzex3_0203_divpil3_heli_903851.wav",
+      "en": "Extraction done.",
+      "zh": "撤离完成。"
+    }
+  ],
+  "easter": [
+    {
+      "key": "ex_q_exterm",
+      "speaker": "QUARTER",
+      "filename": "play_vai_inpc_coni2_vhidl_0101_qua_dry_926786.wav",
+      "en": "I need to call an exterminator.",
+      "zh": "我得叫个灭虫公司了。"
+    },
+    {
+      "key": "ex_q_mice",
+      "speaker": "QUARTER",
+      "filename": "play_vai_inpc_coni2_vhidl_0301_qua_dry_926783.wav",
+      "en": "Goddamn mice get into everything.",
+      "zh": "该死的耗子哪儿都能钻。"
+    },
+    {
+      "key": "ex_q_beer",
+      "speaker": "QUARTER",
+      "filename": "play_vai_inpc_coni2_vhidl_0102_vhqspe_dry_926787.wav",
+      "en": "No place to get a cold beer around here, is there?",
+      "zh": "这附近没地儿整瓶冰啤酒吧？"
+    },
+    {
+      "key": "ex_q_coffee",
+      "speaker": "QUARTER",
+      "filename": "play_vai_inpc_coni2_vhidl_0302_vhqspe_dry_926784.wav",
+      "en": "How do they survive without real coffee?",
+      "zh": "没有真咖啡他们怎么活下来的？"
+    },
+    {
+      "key": "ex_q_work",
+      "speaker": "QUARTER",
+      "filename": "play_vai_inpc_coni2_vhidl_0401_qua_dry_926771.wav",
+      "en": "The work, it never ends.",
+      "zh": "这活儿真是没完没了。"
+    },
+    {
+      "key": "ex_q_overkill",
+      "speaker": "QUARTER",
+      "filename": "play_vai_inpc_qua_smg_0201_qua_dry_1029157.wav",
+      "en": "Some call it overkill. I call it adapting.",
+      "zh": "有人说火力过剩，我叫随机应变。"
+    },
+    {
+      "key": "ex_q_burn",
+      "speaker": "QUARTER",
+      "filename": "play_vai_inpc_qua_sfm_0201_qua_dry_1042425.wav",
+      "en": "Try not to burn down the city with this one.",
+      "zh": "拿这玩意别把整座城点了。"
+    },
+    {
+      "key": "ex_q_xbow",
+      "speaker": "QUARTER",
+      "filename": "play_vai_inpc_qua_ssr_0101_qua_dry_998129.wav",
+      "en": "Crossbows with explosive bolts... deadly.",
+      "zh": "爆炸弩箭可不是闹着玩的。"
+    },
+    {
+      "key": "ex_q_2hands",
+      "speaker": "QUARTER",
+      "filename": "play_vai_inpc_qua_smd_0301_qua_dry_1041405.wav",
+      "en": "You'll need two good hands for this one.",
+      "zh": "这家伙得两只手稳稳端着。"
+    },
+    {
+      "key": "ex_r_burn",
+      "speaker": "RHODES",
+      "filename": "play_vai_wlk_hnpc_rrho_sfm_0101_rrho_dry_1118659.wav",
+      "en": "Trying to burn down the city.",
+      "zh": "你这是打算把城烧平吗？"
+    },
+    {
+      "key": "ex_r_gl",
+      "speaker": "RHODES",
+      "filename": "play_vai_wlk_hnpc_rrho_sdm_0301_rrho_dry_1118679.wav",
+      "en": "Got a grenade launcher with your name on it.",
+      "zh": "有把榴弹发射器正写着你名字呢。"
+    },
+    {
+      "key": "ex_r_swap1",
+      "speaker": "RHODES",
+      "filename": "play_vai_wlk_hnpc_rrho_ssw_0201_rrho_dry_1118668.wav",
+      "en": "It's good to switch things up sometimes.",
+      "zh": "偶尔换换口味挺不错的。"
+    },
+    {
+      "key": "ex_r_swap2",
+      "speaker": "RHODES",
+      "filename": "play_vai_wlk_hnpc_rrho_ssw_0301_rrho_dry_1118669.wav",
+      "en": "You were getting bored with the other one.",
+      "zh": "我看得出你用腻上一把了。"
+    },
+    {
+      "key": "ex_r_rifle",
+      "speaker": "RHODES",
+      "filename": "play_vai_wlk_hnpc_rrho_sss_0101_rrho_dry_1118642.wav",
+      "en": "This rifle's impressive.",
+      "zh": "这把步枪够带劲的。"
+    },
+    {
+      "key": "ex_r_eye",
+      "speaker": "RHODES",
+      "filename": "play_vai_wlk_hnpc_rrho_smg_0301_rrho_dry_1118658.wav",
+      "en": "Try not to shoot your eye out.",
+      "zh": "别把自己眼睛崩了。"
+    },
+    {
+      "key": "ex_r_proto",
+      "speaker": "RHODES",
+      "filename": "play_vai_wlk_hnpc_rrho_ste_0201_rrho_dry_1118675.wav",
+      "en": "Where the hell did this prototype come from?",
+      "zh": "这原型玩意儿哪儿搞来的？"
+    },
+    {
+      "key": "ex_k_taco",
+      "speaker": "KELSO",
+      "filename": "play_vai_wlk_hnpc_vhqage_coin2_vhidl_0301_vhqage_dry_1117142.wav",
+      "en": "I could really go for those fish tacos.",
+      "zh": "好想吃水族馆那家的鱼肉卷饼。"
+    },
+    {
+      "key": "ex_k_scratch",
+      "speaker": "KELSO",
+      "filename": "play_vai_inpc_coni2_vhidl_0103_vhqage_dry_926788.wav",
+      "en": "Ah, it's just a scratch.",
+      "zh": "切，不过擦破点皮。"
+    },
+    {
+      "key": "ex_k_scrap",
+      "speaker": "KELSO",
+      "filename": "play_vai_inpc_coni2_vhidl_0203_vhqage_dry_926776.wav",
+      "en": "I could sure use a good scrap.",
+      "zh": "手痒了，真想干一架。"
+    },
+    {
+      "key": "ex_k_nap",
+      "speaker": "KELSO",
+      "filename": "play_vai_inpc_coni2_vhidl_0503_vhqage_dry_926764.wav",
+      "en": "I could use a nap.",
+      "zh": "好想眯一会儿。"
+    },
+    {
+      "key": "ex_k_good",
+      "speaker": "KELSO",
+      "filename": "play_vai_inpc_coni2_vhidl_0603_vhqage_dry_926782.wav",
+      "en": "I'm getting too good at this.",
+      "zh": "我简直越打越顺手了。"
+    },
+    {
+      "key": "ex_k_blind",
+      "speaker": "KELSO",
+      "filename": "play_vai_wlk_hnpc_vhqage_se_ga_blind_0301_vhqage_dry_1094615.wav",
+      "en": "I can't see anything!",
+      "zh": "我什么都看不见啦！"
+    },
+    {
+      "key": "ex_kn_taco",
+      "speaker": "KEENER",
+      "filename": "play_vai_dlc_tu21_colkeener_saic_0601_colkeener_dry_1251858.wav",
+      "en": "Mari's fish tacos really do hit the spot.",
+      "zh": "玛丽的鱼肉卷饼确实绝了。"
+    },
+    {
+      "key": "ex_kn_bed",
+      "speaker": "KEENER",
+      "filename": "play_vai_dlc_tu21_colkeener_sarnt_0701_colkeener_dry_1251943.wav",
+      "en": "I wish I could go to bed.",
+      "zh": "真想直接躺床上睡了。"
+    },
+    {
+      "key": "ex_kn_lights",
+      "speaker": "KEENER",
+      "filename": "play_vai_dlc_tu21_colkeener_santd_0901_colkeener_dry_1260094.wav",
+      "en": "Should go to bed... someone turn the lights off.",
+      "zh": "该睡了……谁先帮我把灯关了。"
+    },
+    {
+      "key": "ex_kn_hot",
+      "speaker": "KEENER",
+      "filename": "play_vai_dlc_tu21_colkeener_sanwc_0101_colkeener_dry_1251901.wav",
+      "en": "It's too hot to think.",
+      "zh": "热得脑子都转不动了。"
+    },
+    {
+      "key": "ex_kn_truth",
+      "speaker": "KEENER",
+      "filename": "play_vai_dlc_tu21_colkeener_saic_1301_colkeener_dry_1251865.wav",
+      "en": "I don't think they're ready to face the truth.",
+      "zh": "他们还没准备好直面真相。"
+    },
+    {
+      "key": "ex_m_busy",
+      "speaker": "MANNY",
+      "filename": "play_vai_inpc_coni_vhidl_0301_vhqcoo_dry_923957.wav",
+      "en": "There's just too much to do.",
+      "zh": "活儿实在多得干不完。"
+    },
+    {
+      "key": "ex_m_mess",
+      "speaker": "MANNY",
+      "filename": "play_vai_inpc_coni_vhidl_0801_vhqcoo_dry_923992.wav",
+      "en": "Where did this mess come from?",
+      "zh": "这满地烂摊子哪儿来的？"
+    },
+    {
+      "key": "ex_m_steam",
+      "speaker": "MANNY",
+      "filename": "play_vai_inpc_coni_rpes_0601_vhqcoo_dry_919152.wav",
+      "en": "Even agents need to let off some steam.",
+      "zh": "特工嘛，偶尔也得发泄发泄。"
+    },
+    {
+      "key": "ex_dz_shining",
+      "speaker": "DISPATCH",
+      "filename": "play_vai_inpc_dzo_vendo_0701_dzo_dry_1043122.wav",
+      "en": "All work and no play makes us a dull girl.",
+      "zh": "只干活不玩耍，聪明姑娘也变傻。"
+    },
+    {
+      "key": "ex_npc_odd",
+      "speaker": "NPC",
+      "filename": "play_vai_inpc_geni_rpes_0228_newsettlement_dry_919968.wav",
+      "en": "You're a bit odd.",
+      "zh": "你这人有点怪啊。"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+name: Feature Request
+description: Suggest a new HUD detail, visual polish, radio trigger, or quality-of-life option.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - HUD Visual / Layout
+        - Combat Feedback / Motion
+        - Audio / Radio / Voice Trigger
+        - Settings / Customization
+        - Compatibility
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Idea summary
+      description: Describe the feature and how it improves immersion or readability.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Reference or extra context (optional)
+      description: Links, screenshots, or matching Division 2 / Helldivers 2 examples.
