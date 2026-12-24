@@ -1,5 +1,5 @@
 -- HD2-Addon: mods/local/division_hud
--- DIVIhud 2.8.3 (Authorized HolographicHUD scan_root 3D scan wave + 2D fallback + MITNC-1.0). build.py assembles this file and the waist renderer.
+-- DIVIhud 2.8.4 (P0 crash hotfix: never pass int player.unit into Stingray Unit.* C APIs + scan_root 3D scan + MITNC-1.0). build.py assembles this file and the waist renderer.
 -- ==================== config.lua ====================
 --[[ ============================================================
      DivisionHUD · 配置（重写版，键名与代码一一对应）
@@ -2128,7 +2128,8 @@ function M3.arc_draw(state, g)
     if not arc_data and state.in_mission and not state.ui_open then
         local sr = rawget(_G, 'stingray') or rawget(_G, 's3d')
         local av = state.avatar_unit
-        if sr and av and state.position and state.forward then
+        -- 2.8.4 (P0 crash fix): Only invoke Unit animation queries on a real Stingray userdata unit.
+        if sr and type(av) == 'userdata' and state.position and state.forward then
             local kind = Arc.detect_throw_kind(sr, av)
             if kind ~= M3.last_throw_kind then
                 M3.last_throw_kind = kind
@@ -2714,7 +2715,7 @@ local ENEMY_SEM_ZH = {
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.8.3', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.4', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -7142,28 +7143,37 @@ local function draw()
         end
         local pos=ST.position
         ST.world_anchor_x, ST.world_anchor_y = nil, nil
-        -- 2.8.2: World-anchor bone follow (backpack -> spine3 -> spine2 -> torso), safely pcall-guarded.
+        -- 2.8.4 (P0 crash fix): HD2Data `player.unit` is an integer ID, NOT a Stingray Unit userdata!
+        -- Only query Unit.node/world_pose when `u` is a live userdata with has_node(); otherwise use
+        -- safe HD2Data `ST.position` + `S.aim_fwd` right offset so world-anchor follow never crashes.
         if (CFG.follow_mode or 'world') == 'world' and not CFG.reduce_motion and CFG.waist_motion
-            and not VEH.active and sr and type(sr.Unit) == 'table' and ST.avatar_unit then
+            and not VEH.active and sr and type(sr.Unit) == 'table' then
             local cam_w, sr_w = M.get_camera()
             if cam_w and sr_w then
                 local ok_wa, wx_s, wy_s = pcall(function()
                     local u = ST.avatar_unit
-                    local bones = { 'backpack', 'spine3', 'spine2', 'torso' }
-                    local node_idx = nil
-                    if type(sr.Unit.node) == 'function' then
-                        for bi = 1, #bones do
-                            local ok_n, ni = pcall(sr.Unit.node, u, bones[bi])
-                            if ok_n and ni ~= nil and ni ~= false then node_idx = ni; break end
-                        end
-                    end
                     local wx, wy, wz
-                    if node_idx ~= nil and type(sr.Unit.world_pose) == 'function' then
-                        local ok_p, pose = pcall(sr.Unit.world_pose, u, node_idx)
-                        if ok_p and pose ~= nil then
-                            local wp = type(sr.Matrix4x4) == 'table' and type(sr.Matrix4x4.translation) == 'function'
-                                and sr.Matrix4x4.translation(pose) or pose
-                            wx, wy, wz = vec3_xyz(sr, wp)
+                    if type(u) == 'userdata' and type(sr.Unit.alive) == 'function'
+                        and type(sr.Unit.has_node) == 'function' and type(sr.Unit.node) == 'function'
+                        and type(sr.Unit.world_pose) == 'function' then
+                        local oka, alive = pcall(sr.Unit.alive, u)
+                        if oka and alive == true then
+                            local bones = { 'backpack', 'spine3', 'spine2', 'torso' }
+                            for bi = 1, #bones do
+                                local okh, has_b = pcall(sr.Unit.has_node, u, bones[bi])
+                                if okh and has_b == true then
+                                    local ok_n, ni = pcall(sr.Unit.node, u, bones[bi])
+                                    if ok_n and type(ni) == 'number' and ni >= 1 then
+                                        local ok_p, pose = pcall(sr.Unit.world_pose, u, ni)
+                                        if ok_p and pose ~= nil then
+                                            local wp = type(sr.Matrix4x4) == 'table' and type(sr.Matrix4x4.translation) == 'function'
+                                                and sr.Matrix4x4.translation(pose) or pose
+                                            wx, wy, wz = vec3_xyz(sr, wp)
+                                        end
+                                        break
+                                    end
+                                end
+                            end
                         end
                     end
                     if not (wx and wy and wz) and pos then

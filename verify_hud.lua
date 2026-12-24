@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.8.3' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.4' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -2004,9 +2004,20 @@ do
     local segs = A.clip_line(0, 125, 250, 125, obs)
     assert(#segs == 2 and segs[1].x2 <= 100.01 and segs[2].x1 >= 149.99)
     assert(#A.clip_line(110, 110, 140, 140, obs) == 0)
-    -- Throw detection & velocity formula
-    local mock_sr = { Unit = { animation_get_variable = function(_, k) return k == 'weapon_selected' and 41 or nil end } }
-    assert(A.detect_throw_kind(mock_sr, 1) == 'grenade_throw')
+    -- Throw detection & velocity formula (2.8.4: int/string MUST return nil without touching Unit.*)
+    local bad_unit_calls = 0
+    local mock_sr = { Unit = {
+        alive = function(u) assert(type(u) == 'userdata'); return true end,
+        has_animation_state_machine = function(u) assert(type(u) == 'userdata'); return true end,
+        animation_get_variable = function(u, k)
+            if type(u) ~= 'userdata' then bad_unit_calls = bad_unit_calls + 1; error('crash!') end
+            return k == 'weapon_selected' and 41 or nil
+        end,
+    } }
+    assert(A.detect_throw_kind(mock_sr, 1) == nil and bad_unit_calls == 0, 'int player.unit must never hit Unit.*')
+    assert(A.detect_throw_kind(mock_sr, 'u1') == nil and bad_unit_calls == 0, 'string unit must never hit Unit.*')
+    local fake_ud = newproxy(true)
+    assert(A.detect_throw_kind(mock_sr, fake_ud) == 'grenade_throw')
     local lp_n = A.launch_params('grenade_throw', { x = 0, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 0, z = 0 }, 1.0)
     local lp_h = A.launch_params('heavy_grenade_throw', { x = 0, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 0, z = 0 }, 1.0)
     local lp_b = A.launch_params('grenade_throw', { x = 0, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 0, z = 0 }, 1.3)
@@ -2137,21 +2148,34 @@ do
         end
     end
 
-    -- (4) strikes == {} empty table STILL triggers Arc.detect_throw_kind throw arc!
+    -- (4) strikes == {} empty table STILL triggers Arc.detect_throw_kind throw arc for real userdata!
+    -- Non-userdata (int/string) must safely stay nil without calling Unit.*.
     R.reset(); R.begin(1920)
     local prev_sr = rawget(_G, 'stingray')
     local detect_calls = 0
     _G.stingray = {
         Unit = {
-            animation_find_variable = function(u, n) return (n == 'weapon_selected') and 7 or nil end,
+            alive = function(u) assert(type(u) == 'userdata'); return true end,
+            has_animation_state_machine = function(u) assert(type(u) == 'userdata'); return true end,
+            animation_find_variable = function(u, n)
+                assert(type(u) == 'userdata')
+                return (n == 'weapon_selected') and 7 or nil
+            end,
             animation_get_variable = function(u, idx)
+                assert(type(u) == 'userdata')
                 detect_calls = detect_calls + 1
                 return idx == 7 and 41 or nil
             end,
         },
     }
     C.throw_arc = true
-    local arc_s = { now = 66.0, avatar = 205, avatar_unit = 'u1', in_mission = true, ui_open = false, settled = true,
+    local bad_arc_s = { now = 65.9, avatar = 205, avatar_unit = 12345, in_mission = true, ui_open = false, settled = true,
+        valid_hp = true, health = 0.9, rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        strikes = {}, position = { x = 0, y = 0, z = 0 }, forward = { x = 0, y = 1, z = 0 }, velocity = { x = 0, y = 0, z = 0 },
+        project_fn = function(x, y, z) local dd = y + 4; return dd > 0.5 and (960 + x * 460 / dd) or nil, dd > 0.5 and (560 - (z - 1.1) * 460 / dd) or nil, dd end }
+    R.dirty = true; R.hud(bad_arc_s)
+    assert(detect_calls == 0, 'int player.unit must never reach Unit.animation_*')
+    local arc_s = { now = 66.0, avatar = 205, avatar_unit = newproxy(true), in_mission = true, ui_open = false, settled = true,
         valid_hp = true, health = 0.9, rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
         strikes = {}, position = { x = 0, y = 0, z = 0 }, forward = { x = 0, y = 1, z = 0 }, velocity = { x = 0, y = 0, z = 0 },
         project_fn = function(x, y, z) local dd = y + 4; return dd > 0.5 and (960 + x * 460 / dd) or nil, dd > 0.5 and (560 - (z - 1.1) * 460 / dd) or nil, dd end }

@@ -17,8 +17,8 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.3.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.3-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.4.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.4-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
@@ -29,7 +29,7 @@ HOLOHUD_PATCH0 = get_path(
 )
 SCAN3D_MATERIAL_ID = 0x1A546173117E32AD  # content/HolographicHUD/material/scan_root (authorized 2026-12-24 by Ahkmenrah)
 MOD = "mods/local/division_hud"
-VERSION = "2.8.3"
+VERSION = "2.8.4"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -280,6 +280,12 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
         )
         changelog_en = (
             f"# {VERSION} (DIVIhud Public)\n\n"
+            "- **[P0 Crash Hotfix]** Fixed instant native C++ crash on mission load introduced in `2.8.2` (and inherited by `2.8.3`). "
+            "`HD2Data` `player.unit` is an integer ID, NOT a Stingray `Unit` userdata; passing it to `Unit.node` / `Unit.world_pose` "
+            "or `Unit.animation_find_variable` / `animation_get_variable` caused an unrecoverable engine crash that `pcall` cannot catch. "
+            "All `Unit.*` calls now strictly require a live `userdata` unit (plus `has_node` / `has_animation_state_machine` guards), "
+            "and world-anchor follow falls back cleanly to safe `HD2Data` `ST.position` + `S.aim_fwd` projection.\n\n"
+            "# 2.8.3 (DIVIhud Public)\n\n"
             "- Integrated the authorized 3D world-space holographic scan wave shader (`content/HolographicHUD/material/scan_root`, "
             "id `0x1a546173117e32ad`, ~380 KB compressed) using pure Lua 5.1 + native Stingray `ProceduralMesh` / `RenderBuffer` "
             "(zero FFI, zero `bundles.nxa`, zero exe offsets), tinted to TD2 tactical amber-orange (`#E86C2A`).\n"
@@ -393,6 +399,8 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
         manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · 3D全息扫描波 / TD2动态精修 / 183条SHD音频 / MITNC-1.0"
         changelog_zh = (
             f"# {VERSION} (DIVIhud)\n\n"
+            "- **[P0 闪退热修]** 根治 `2.8.2` 引入（并延续到 `2.8.3`）的进局即闪退致命问题：`HD2Data` 的 `player.unit` 是整数 ID，而非 Stingray `Unit` `userdata`！之前将其直接传入 `Unit.node` / `Unit.world_pose` 和 `Unit.animation_find_variable` / `animation_get_variable` 引发了 `pcall` 无法拦截的引擎 C++ 硬崩。现已全面增加 `type(u) == 'userdata'`、`Unit.alive`、`Unit.has_node` 与 `Unit.has_animation_state_machine` 硬门卫；世界锚点随动安全采用 `ST.position` + `S.aim_fwd` 投影（零崩且随动正常）。\n\n"
+            "# 2.8.3 (DIVIhud)\n\n"
             "整合已获授权的 3D 贴地/贴墙全息扫描着色器（`M3.scan3d`）：\n"
             "- 通过纯 Lua 5.1 + Stingray 原生 `ProceduralMesh` / `RenderBuffer` 直接驱动 `content/HolographicHUD/material/scan_root`（零 FFI、零 `bundles.nxa`、零 exe 偏移），默认着色为 TD2 战术琥珀橙 `{232, 108, 42}`（压缩仅增 ~380 KB）；\n"
             "- 感谢原作者 **Ahkmenrah**（**HolographicHUD**）于 2026-12-24 直接授权使用，详见 `licenses/HolographicHUD-scan-shader-AUTH.txt`；\n"

@@ -256,16 +256,25 @@ do
     -- ================================================================
     -- 3. Throw model
     -- ================================================================
-    -- 2.8.2: Safely handle both animation_get_variable(unit, name) and
-    -- animation_find_variable(unit, name) -> animation_get_variable(unit, idx).
+    -- 2.8.4 (P0 crash fix): HD2Data `player.unit` is an integer ID, NOT a Stingray Unit userdata.
+    -- Passing an int/string into Stingray Unit.animation_* triggers an unrecoverable C++ crash
+    -- (pcall cannot catch it). Require a live userdata with an animation state machine.
     function Arc.detect_throw_kind(sr, avatar_unit)
-        if sr == nil or avatar_unit == nil then return nil end
+        if sr == nil or type(avatar_unit) ~= 'userdata' then return nil end
         local Unit = sr.Unit
         if type(Unit) ~= 'table' or type(Unit.animation_get_variable) ~= 'function' then return nil end
+        if type(Unit.alive) == 'function' then
+            local oka, alive = pcall(Unit.alive, avatar_unit)
+            if not oka or alive ~= true then return nil end
+        end
+        if type(Unit.has_animation_state_machine) == 'function' then
+            local okh, has_sm = pcall(Unit.has_animation_state_machine, avatar_unit)
+            if not okh or has_sm ~= true then return nil end
+        end
         local value
         if type(Unit.animation_find_variable) == 'function' then
             local okf, idx = pcall(Unit.animation_find_variable, avatar_unit, 'weapon_selected')
-            if okf and idx ~= nil then
+            if okf and type(idx) == 'number' and idx >= 0 then
                 local okg, v = pcall(Unit.animation_get_variable, avatar_unit, idx)
                 if okg and v ~= nil then value = v end
             end
