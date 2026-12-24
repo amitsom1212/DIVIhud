@@ -1,4 +1,4 @@
-"""Build Arsenal ZIPs for DIVIhud 2.8.0 (v2 TD2 dynamic polish + MITNC-1.0)."""
+"""Build Arsenal ZIPs for DIVIhud 2.8.1 (live fixes + RawData sync + lively motion + MITNC-1.0)."""
 import argparse
 import hashlib
 import importlib.util
@@ -17,13 +17,13 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.0.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.0-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.1.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.1-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
 MOD = "mods/local/division_hud"
-VERSION = "2.8.0"
+VERSION = "2.8.1"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -204,7 +204,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     base = read_zip(BASE_ZIP)
     patched, gpu = merge(base, extension)
     manifest = json.loads(base["manifest.json"])
-    manifest["Version"] += 16
+    manifest["Version"] += 17
     mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
     if profile == "ofl":
         manifest["Name"] = f"DIVIhud {VERSION} Public (MDL3)"
@@ -226,6 +226,21 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
         )
         changelog_en = (
             f"# {VERSION} (DIVIhud Public)\n\n"
+            "- Fixed P0 invisible HUD on drop: isolated every sub-module inside `M3.hud` with independent `pcall` "
+            "and guaranteed `finish()` (one failing sub-layer never calls `M3.drop()`); relaxed `Guard` circuit-breaker "
+            "thresholds for 25-30 FPS combat (`120ms` / `28ms x 4`); improved `S.landed` detection so players sprinting "
+            "right out of the Hellpod see the HUD promptly; always clear `M3.waist_sig` on `M3.drop()` and fresh canvases.\n"
+            "- Rebuilt top backpack rail as a single continuous solid white bar (no segments) with a high-contrast "
+            "intermittent scan sweep (~3.8s period, ~0.55s dark etched band + cyan-white blade).\n"
+            "- Deepened threat banner crimson backing (`#AE3635`, alpha 240) with subtle shadow & crisp 1px edges.\n"
+            "- Fixed enemy low-HP color regression: remaining HP stays clean pure white (heavy) or tactical orange (normal); "
+            "restrained tactical red (`#D03026`) now marks ONLY the active damage-loss trail segment.\n"
+            "- Upgraded lively `waist.lua` inertia/follow motion, added 1-3px foreground micro-parallax and subtle "
+            "horizontal glass micro-scanlines (zero neon pollution; `reduce_motion` zeroes all offsets).\n"
+            "- Integrated objective `RawData 1.007.200` facts: 10 signed 32-bit `armor_set` throw-boost IDs (`1.3x`/`1.2x`), "
+            "3 high-frequency weakspot zone hashes (`2354409673`, `2601604451`, `2976822860`), expanded zone keywords, "
+            "and `helmet`/`head_armor` -> `armor` classification.\n\n"
+            "# 2.8.0 (DIVIhud Public)\n\n"
             "- Slice 0 hotfixes: hard-disabled false-positive friendly-fire P0 voice alerts (`Cue.on_friendly_fire`) "
             "pending upstream `victim.peer`; separated `carryablebombsting` (Stone Burner) from portable hellbomb (`s123`).\n"
             "- Slice 1 P0 performance & robustness base: fixed-rect placeholders across 15-seg player HP and enemy cards "
@@ -292,6 +307,14 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
         manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · TD2动态精修 / 183条SHD音频 / MITNC-1.0"
         changelog_zh = (
             f"# {VERSION} (DIVIhud)\n\n"
+            "实机 6 大问题修复 + RawData 事实补齐 + 灵动随动与克制全息微质感升级：\n"
+            "- [P0] 修复落地 HUD 消失：`M3.hud` 全部子模块独立 `pcall` 隔离并保证 `finish()` 配对（绝不因单一子层报错触发 `M3.drop()`）；`Guard` 熔断阈值按 25–30 FPS 实机放宽（`120ms / 28ms×4`）；优化 `S.landed` 落地跑动即刻显示；`M3.drop()` 与空画布必重置 `M3.waist_sig`。\n"
+            "- [P1] 顶栏背包条恢复为**连续不分格纯白实心条**，新增高反差间歇性扫描带（~3.8s 周期 / 0.55s 暗冷切凹 + 亮白微青刃）。\n"
+            "- [P1] 威胁横幅加深为扎实绯红 `#AE3635`（`alpha=240`）+ 深黑微影托底 + 锐利 1px 上下边线。\n"
+            "- [P1] 修复敌人低血量变红退化：剩余血量始终保持纯白（重甲）/ 战术橙（普通），战术红 `#D03026` 仅标识本次扣血残影区间。\n"
+            "- [P1] 放开 `waist.lua` 随动惯性阻尼幅度，增加 1–3px 前后景微视差与极淡水平扫描纹（`reduce_motion` 一键归零）。\n"
+            "- [P1] 接入 `RawData 1.007.200` 与客观事实表：10 个 `armor_set` 伺服辅助数值 ID（`1.3×`/`1.2×`）、3 个高频弱点哈希与扩展部位关键词（`helmet`/`head_armor` 归为 `armor`）。\n\n"
+            "# 2.8.0 (DIVIhud)\n\n"
             "按 v2 定稿完成 Slice 0–4A 实施（纯 Lua 5.1 洁净室重写，MITNC-1.0）：\n"
             "- Slice 0：硬禁用友伤误判 P0 语音、分离石焚器 `carryablebombsting`（不再误显 `s123`）；\n"
             "- Slice 1：15 格血槽与敌人血条固定矩形占位防重建、`canvas_waist` 量化 `same_pixels` 早退、0.45s Q 标记预热与即时撤回、模块熔断器/1.2s 复活守卫/FOV 0.5s 缓存/120↔30 Hz 动效降频；\n"

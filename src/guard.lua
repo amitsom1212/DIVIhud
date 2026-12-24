@@ -16,11 +16,12 @@ do
     -- ------------------------------------------------------------------
     -- Tunables (kept on Guard so tests / config can override them)
     -- ------------------------------------------------------------------
-    Guard.BACKOFF_MIN = 2
-    Guard.BACKOFF_MAX = 16
-    Guard.SLOW_MS = 50
-    Guard.SLOW_STREAK_MS = 6
-    Guard.SLOW_STREAK_N = 3
+    -- 2.8.1: Relaxed for real-world 25-30 FPS (~35-40ms/frame) combat without false circuit trips.
+    Guard.BACKOFF_MIN = 1
+    Guard.BACKOFF_MAX = 8
+    Guard.SLOW_MS = 120
+    Guard.SLOW_STREAK_MS = 28
+    Guard.SLOW_STREAK_N = 4
     Guard.STABLE_N = 10
     Guard.SETTLE_SEC = 1.2
     Guard.FOV_CACHE_SEC = 0.5

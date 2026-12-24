@@ -578,6 +578,9 @@ function M3.drop()
         if cv then pcall(cv.destroy, cv) end
         M3[key] = nil
     end
+    M3.waist_sig = nil
+    M3.static_at = nil
+    M3.dirty = true
 end
 
 function M3.begin(w)
@@ -1173,7 +1176,6 @@ local function enemy_card(enemy, now, idx)
     local frac = tonumber(enemy.frac) or (max > 0 and hp / max or 0)
     frac = math.max(0, math.min(1, frac))
     local pct = max > 0 and math.floor(frac * 100 + 0.5) or 0
-    local danger = (frac <= 0.30) or (dead_t ~= nil)
 
     local kf = 1 - math.exp(-(tonumber(E.hp_smooth) or 22) * dt)
     st.shown = (st.shown or frac) + (frac - (st.shown or frac)) * kf
@@ -1181,13 +1183,13 @@ local function enemy_card(enemy, now, idx)
     local shown = math.max(0, math.min(1, st.shown))
 
     if frac < (st.last_frac or frac) - 0.001 then
-        st.hold_t = now + (tonumber(E.trail_hold) or 0.16)
+        st.hold_t = now + (tonumber(E.trail_hold) or 0.20)
         st.hit_flash = now
     end
     st.last_frac = frac
     if frac >= (st.trail or 0) then st.trail = frac
     elseif now > (st.hold_t or 0) then
-        st.trail = math.max(frac, (st.trail or frac) - dt * (tonumber(E.trail_decay) or 0.8))
+        st.trail = math.max(frac, (st.trail or frac) - dt * (tonumber(E.trail_decay) or 0.72))
     end
     local flash = st.hit_flash and (now - st.hit_flash) < 0.085
     local kill_flash = dead_t and (now - dead_t) < 0.18
@@ -1197,7 +1199,8 @@ local function enemy_card(enemy, now, idx)
     local by = y + 21 * s
     local gold = { 245, 198, 58 }
     local white = { 255, 255, 255 }
-    local red = { 208, 48, 38 }
+    local red = { 208, 48, 38 }       -- #D03026: strictly marks damage-loss trail segment (NOT low HP fill!)
+    local orange = { 242, 142, 23 }
     local bg = { 16, 19, 24 }
 
     local labels = M3.canvas
@@ -1218,18 +1221,17 @@ local function enemy_card(enemy, now, idx)
         local segs = 10
         local gap = 2 * s
         local sw2 = (w - gap * (segs - 1)) / segs
-        -- Slice 1 (P0): fixed rect count per segment (w>=1, alpha=0 when empty)
+        -- 2.8.1: Remaining HP fill stays clean pure WHITE; tactical red marks ONLY the lost damage trail (shown -> trail).
         for i = 1, segs do
             local sx2 = x + (i - 1) * (sw2 + gap)
             local sf = math.max(0, math.min(1, shown * segs - (i - 1)))
             local gf = math.max(0, math.min(1, (st.trail or shown) * segs - (i - 1)))
             local has_g = gf > sf + 0.01
             local has_s = sf > 0
-            rect(sx2, by, math.max(1, sw2), bar_h, (gf > sf or danger) and red or bg,
-                math.floor(alpha * ((gf > sf or danger) and 0.45 or 0.65)))
-            rect(sx2 + sw2 * sf, by, math.max(1, sw2 * (gf - sf)), bar_h, white,
-                has_g and math.floor(alpha * 0.92) or 0)
-            rect(sx2, by, math.max(1, sw2 * sf), bar_h, flash and gold or (danger and red or white),
+            rect(sx2, by, math.max(1, sw2), bar_h, bg, math.floor(alpha * 0.72))
+            rect(sx2 + sw2 * sf, by, math.max(1, sw2 * (gf - sf)), bar_h, red,
+                has_g and math.floor(alpha * 0.94) or 0)
+            rect(sx2, by, math.max(1, sw2 * sf), bar_h, flash and gold or white,
                 has_s and alpha or 0)
         end
         rect(x, by + bar_h + 1.5 * s, w, math.max(1, 1.5 * s), gold, alpha)
@@ -1237,11 +1239,13 @@ local function enemy_card(enemy, now, idx)
         local tr = st.trail or 0
         local has_g = tr > shown + 0.002
         local has_s = shown > 0
-        rect(x, by, math.max(1, w), bar_h, danger and red or bg, math.floor(alpha * 0.52))
-        rect(x, by, math.max(1, w * tr), bar_h, white, has_g and math.floor(alpha * 0.90) or 0)
-        rect(x, by, math.max(1, w * shown), bar_h, flash and white or (danger and red or { 242, 142, 23 }),
+        -- 2.8.1: Remaining HP fill stays clean tactical ORANGE; tactical red marks ONLY the lost damage trail.
+        rect(x, by, math.max(1, w), bar_h, bg, math.floor(alpha * 0.72))
+        rect(x, by, math.max(1, w * (has_g and (tr - shown) or 0)), bar_h, red,
+            has_g and math.floor(alpha * 0.94) or 0)
+        rect(x, by, math.max(1, w * shown), bar_h, flash and white or orange,
             has_s and alpha or 0)
-        rect(x, by + bar_h + 1 * s, w, math.max(0.8, s), danger and red or white, math.floor(alpha * 0.65))
+        rect(x, by + bar_h + 1 * s, w, math.max(0.8, s), white, math.floor(alpha * 0.65))
     end
 
     M3.canvas = labels
@@ -1264,7 +1268,7 @@ local function enemy_card(enemy, now, idx)
             local name = tostring(enemy.name or 'ENEMY')
             text(name, tx, y + 2 * s, fit_size(name, 12 * s, max_nw, 12.5 * s), white, alpha)
         end
-        Waist.glyph(right_lbl, x + w, y + 4 * s, 11 * s, danger and red or (heavy and gold or { 222, 226, 228 }), alpha, 'right')
+        Waist.glyph(right_lbl, x + w, y + 4 * s, 11 * s, heavy and gold or { 222, 226, 228 }, alpha, 'right')
     end
 end
 
@@ -2141,59 +2145,84 @@ end
 function M3.hud(state)
     if not M3.canvas or M3.failed then return end
     local base = M3.canvas
-    M3.hidden=false
-    Motion.update(state)
-    local g = Waist.layout(state)
+    M3.hidden = false
     local now = tonumber(state.now) or 0
+    local function safe_sub(tag, fn, a, b, c)
+        local ok, err = pcall(fn, a, b, c)
+        if not ok then
+            M3.sub_err_t = M3.sub_err_t or {}
+            if (M3.sub_err_t[tag] or -99) <= now - 5 then
+                M3.sub_err_t[tag] = now
+                if M3.log then M3.log('M3: sub-error [' .. tag .. ']: ' .. tostring(err), true) end
+            end
+        end
+    end
+
+    safe_sub('motion', Motion.update, state)
+    local ok_g, g = pcall(Waist.layout, state)
+    if not ok_g or type(g) ~= 'table' then
+        if M3.log then M3.log('M3: layout error: ' .. tostring(g), true) end
+        return
+    end
     local updated = M3.dirty or M3.slow_x ~= g.x or M3.slow_y ~= g.y
         or M3.slow_s ~= g.s or M3.slow_h ~= g.h or M3.slow_strat_y ~= g.strat_y
         or M3.slow_mode ~= g.mode or M3.slow_pack ~= g.pack or M3.slow_count ~= g.shown
+        or (base.commits or 0) == 0
         or now - (M3.static_at or -math.huge) >= 1 / 30
-    local labels_same = not updated and M3.waist_label_same(state, g)
-    local ok, err = pcall(function()
-        if updated then
-            base:begin()
-            Materials.rim(M3.effects)
-            draw_waist_geometry(state, g)
-            base:finish()
+    local waist, target, top = M3.canvas_waist, M3.canvas_target, M3.canvas_top
+    local labels_same = not updated and (waist and (waist.commits or 0) > 0) and M3.waist_label_same(state, g)
+
+    -- 2.8.1 (Bug #1 fix): Every canvas & sub-module is isolated with guaranteed finish().
+    -- A single failing sub-module NEVER triggers M3.failed=true or M3.drop()!
+    if updated then
+        local okb = pcall(base.begin, base)
+        if okb then
+            M3.canvas = base
+            safe_sub('rim', Materials.rim, M3.effects)
+            safe_sub('waist_geom', draw_waist_geometry, state, g)
+            pcall(base.finish, base)
             M3.static_at, M3.dirty = now, false
             M3.slow_x, M3.slow_y, M3.slow_s, M3.slow_h = g.x, g.y, g.s, g.h
             M3.slow_mode, M3.slow_pack, M3.slow_count, M3.slow_strat_y = g.mode, g.pack, g.shown, g.strat_y
             M3.waist_label_same(state, g)
+        else
+            M3.failed = true
+            M3.drop()
+            return
         end
-        local waist, target, top = M3.canvas_waist, M3.canvas_target, M3.canvas_top
-        if not labels_same then
-            M3.canvas = waist
-            waist:begin()
-            draw_waist_labels(state, g)
-            waist:finish()
-        end
-        M3.canvas = top
-        target:begin()
-        top:begin()
-        Hologram.draw(state, g)
-        Hologram.draw_warning(state, g)
-        if M3.pulse and M3.pulse.draw then
-            M3.pulse.draw(state, g, state.project_fn or (function(x, y, z)
-                local cam, sr2 = M.get_camera()
-                if not cam then return nil end
-                return M.project_pos(cam, sr2, x, y, z)
-            end))
-        end
-        if M3.arc_draw then
-            M3.arc_draw(state, g)
-        end
-        comms_subtitle(state, g)
-        draw_combat(state)
-        target:finish()
-        top:finish()
-    end)
-    M3.canvas = base
-    if not ok then
-        M3.failed = true
-        if M3.log then M3.log('M3: hud error: ' .. tostring(err), true) end
-        M3.drop()
     end
+    if waist and not labels_same then
+        local okw = pcall(waist.begin, waist)
+        if okw then
+            M3.canvas = waist
+            safe_sub('waist_labels', draw_waist_labels, state, g)
+            pcall(waist.finish, waist)
+        end
+    end
+    if target and top then
+        local okt = pcall(target.begin, target)
+        local okp = pcall(top.begin, top)
+        if okt and okp then
+            M3.canvas = top
+            safe_sub('hologram', Hologram.draw, state, g)
+            safe_sub('warn', Hologram.draw_warning, state, g)
+            if M3.pulse and M3.pulse.draw then
+                safe_sub('pulse', M3.pulse.draw, state, g, state.project_fn or (function(x, y, z)
+                    local cam, sr2 = M.get_camera()
+                    if not cam then return nil end
+                    return M.project_pos(cam, sr2, x, y, z)
+                end))
+            end
+            if M3.arc_draw then
+                safe_sub('arc', M3.arc_draw, state, g)
+            end
+            safe_sub('comms', comms_subtitle, state, g)
+            safe_sub('combat', draw_combat, state)
+        end
+        if okt then pcall(target.finish, target) end
+        if okp then pcall(top.finish, top) end
+    end
+    M3.canvas = base
 end
 
 -- 供 main.lua 选择后端使用
@@ -2647,7 +2676,7 @@ local ENEMY_SEM_ZH = {
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.8.0', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.1', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -4764,6 +4793,30 @@ resolve_pending = function()
     end
 end
 
+-- Objective weakspot/core zone hashes cross-checked from Helldivers2_RawData 1.007.200 (2026-10-20)
+M3.WEAKSPOT_HASHES = {
+    ['2354409673'] = true, -- Charger / Rupture Charger / Impaler / Bile Titan / Berserker weak zone (89x)
+    ['2601604451'] = true, -- Hivelord / Berserker / Devastator head/core zone (18x)
+    ['2976822860'] = true, -- Devastator MK3 / Harvester / Gatekeeper weak zone (30x)
+}
+
+function M3.classify_zone(z)
+    if type(z) ~= 'table' then return nil end
+    local zn = tostring(z.name or ''):lower()
+    local zh = tostring(z.hash or '')
+    if zn == 'head' then return 'head' end
+    if zn == 'helmet' or zn == 'head_armor' then return 'armor' end
+    if z.destroyed == true or M3.WEAKSPOT_HASHES[zh] or M3.WEAKSPOT_HASHES[zn:match('^zone_(%d+)$') or ''] then
+        return 'weakspot'
+    end
+    if zn:find('weak', 1, true) or zn:find('vent', 1, true) or zn:find('sack', 1, true)
+        or zn:find('eye', 1, true) or zn:find('heatsink', 1, true) or zn:find('core', 1, true)
+        or zn == 'jetpack' or zn == 'battery' or zn == 'l_engine' or zn == 'r_engine' then
+        return 'weakspot'
+    end
+    return 'armor'
+end
+
 local function on_damaged(e)
     if type(e) ~= 'table' then return end
     local p = S.player
@@ -4843,14 +4896,10 @@ local function on_damaged(e)
             for zi = 1, #e.zones do
                 local z = e.zones[zi]
                 if type(z) == 'table' and (tonumber(z.damage) or 0) > 0 then
-                    local zn = tostring(z.name or ''):lower()
-                    if zn == 'head' then
-                        z_head = true
-                    elseif z.destroyed == true or zn:find('weak', 1, true) or zn:find('vent', 1, true) or zn:find('sack', 1, true) or zn:find('eye', 1, true) or zn:find('heatsink', 1, true) then
-                        z_weak = true
-                    else
-                        z_armor = true
-                    end
+                    local zk = M3.classify_zone(z)
+                    if zk == 'head' then z_head = true
+                    elseif zk == 'weakspot' then z_weak = true
+                    elseif zk == 'armor' then z_armor = true end
                 end
             end
         end
@@ -6456,9 +6505,9 @@ local function on_zone_damaged(e)
         for zi = 1, #e.zones do
             local z = e.zones[zi]
             if type(z) == 'table' then
-                local zn = tostring(z.name or ''):lower()
-                if zn == 'head' and (tonumber(z.damage) or 0) > 0 then has_head = true
-                elseif z.destroyed == true or zn ~= '' then has_weak = true end
+                local zk = M3.classify_zone(z)
+                if zk == 'head' and (tonumber(z.damage) or 0) > 0 then has_head = true
+                elseif zk == 'weakspot' or z.destroyed == true then has_weak = true end
             end
         end
     else
@@ -8058,7 +8107,7 @@ local function tick(dt)
         end
         refresh_stratagems()
 
-        -- 空降落地判定：位置稳定（0.05m 内）+ 输入不再冻结，约 0.5s 后显示
+        -- 2.8.1 (Bug #1 fix): Land promptly whether player stands still (0.3s) OR sprints immediately (0.2s)
         if S.in_mission and not S.landed then
             S.mission_t = (S.mission_t or 0) + 0.1
             local pp = S.player
@@ -8071,15 +8120,23 @@ local function tick(dt)
                     moved = math.sqrt(dx * dx + dy * dy + dz * dz)
                 end
                 S.lastpos = { pos.x, pos.y, pos.z }
-                if lp and moved < 0.05 and not S.frozen then
-                    S.settle = (S.settle or 0) + 1
+                if lp and not S.frozen then
+                    if moved < 0.05 then
+                        S.settle = (S.settle or 0) + 1
+                    elseif moved < 18 then
+                        -- Ground walking/running/diving right out of hellpod -> already landed!
+                        S.move_ok = (S.move_ok or 0) + 1
+                    else
+                        S.settle, S.move_ok = 0, 0
+                    end
                 else
-                    S.settle = 0
+                    S.settle, S.move_ok = 0, 0
                 end
             end
-            if (S.settle or 0) >= 5 or S.mission_t > 15 then
+            if (S.settle or 0) >= 3 or (S.move_ok or 0) >= 2 or (not S.frozen and S.mission_t >= 2.0) or S.mission_t > 5.0 then
                 S.landed = true
-                log(string.format('hud shown: landed after %.1fs (settle=%d)', S.mission_t, S.settle or 0))
+                S.move_ok = 0
+                log(string.format('hud shown: landed after %.1fs (settle=%d frozen=%s)', S.mission_t, S.settle or 0, tostring(S.frozen)))
             end
         end
         if p then

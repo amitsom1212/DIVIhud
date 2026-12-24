@@ -7,7 +7,7 @@ do
     local floor, min, max, abs, ceil = math.floor, math.min, math.max, math.abs, math.ceil
 
     local PULSE_ORANGE = { 216, 100, 42 }   -- #D8642A
-    local BANNER_BG    = { 171, 76, 75 }    -- #AB4C4B
+    local BANNER_BG    = { 174, 54, 53 }    -- #AE3635 (rich solid TD2 crimson, reads crisply on bright/purple maps)
     local BANNER_TEXT  = { 253, 245, 230 }  -- #FDF5E6
     local DARK         = { 10, 12, 16 }
     local WHITE        = { 255, 255, 255 }
@@ -214,22 +214,23 @@ do
                     and (54 * s) or 0
                 local y = max(8, y_top - poi_up - h - 6 * s)
                 local draw_w = max(1, w * (0.28 + 0.72 * Motion.ease(enter)))
-                local ba = floor(206 * fade * op)
-                local ta = floor(250 * fade * op)
+                local bop = max(0, min(1, tonumber(CFG.pulse_banner_alpha) or op))
+                local ba = floor(240 * fade * bop)
+                local ta = floor(255 * fade * bop)
 
-                -- Subtle frosted backing + 1px top hairline + crisp dark B5 edge
-                rect(x, y, draw_w, h, DARK, floor(ba * 0.35))
+                -- Solid frosted backing + subtle dark drop shadow + crisp 1px top/bottom hairlines
+                rect(x - 1, y + 1, draw_w + 2, h + 1, DARK, floor(150 * fade * bop))
                 rect(x, y, draw_w, h, BANNER_BG, ba)
-                rect(x, y, draw_w, max(1, s), BANNER_TEXT, floor(140 * fade * op))
-                rect(x, y + h - max(1, s), draw_w, max(1, s), DARK, floor(130 * fade * op))
-                -- Soft intro sweep using etch_sweep.png (alpha <= 145)
-                if age < 0.42 then
-                    local sk = age / 0.42
+                rect(x, y, draw_w, max(1, s), BANNER_TEXT, floor(185 * fade * bop))
+                rect(x, y + h - max(1, s), draw_w, max(1, s), DARK, floor(180 * fade * bop))
+                -- Soft intro sweep using etch_sweep.png (alpha <= 155)
+                if age < 0.45 then
+                    local sk = age / 0.45
                     local sw_band = w * 0.24
                     local sx = x + (w + sw_band) * sk - sw_band
                     local lx, rx = max(x, sx), min(x + draw_w, sx + sw_band)
                     if rx > lx then
-                        Materials.paint('etch_sweep', lx, y, rx - lx, h, WHITE, floor(140 * (1 - abs(sk * 2 - 1)) * op))
+                        Materials.paint('etch_sweep', lx, y, rx - lx, h, WHITE, floor(155 * (1 - abs(sk * 2 - 1)) * bop))
                     end
                 end
                 -- Rolling number 00 -> target during first 0.55s

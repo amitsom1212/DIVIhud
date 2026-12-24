@@ -21,7 +21,7 @@ def verify_archive(path, font_profile="borda"):
     original_manifest = json.loads(base["manifest.json"])
     manifest = json.loads(release["manifest.json"])
     assert UUID(manifest["Guid"]) == UUID(original_manifest["Guid"])
-    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 16
+    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 17
     assert "DIVIhud" in manifest["Name"] and VERSION in manifest["Name"]
     assert "licenses/MITNC-1.0.txt" in release, "Both builds must ship licenses/MITNC-1.0.txt"
     mitnc_text = release["licenses/MITNC-1.0.txt"].decode("utf-8")
@@ -257,10 +257,10 @@ def verify_lua(src, names, font_profile="borda"):
     frames = lua.execute(driver, lambda: lua.execute(test_source), names.__contains__, font_profile)
     print("POI scan and rendering passed for all catalog entries, composite sites, refresh deduplication and 101 sites.")
     print("Standard Lua 5.1 checks passed: default logging, multiplayer join/host changes, settings and pure TD2 layers.")
-    print("SHD Joint Tactical Channel tests passed: 6 NS / 177 ADPCM clips, 168 bilingual captions, 9 speakers, "
-          "Shuffle Bag non-repeat, Fish Tacos continuity, friendly-fire P0 preemption, tiered idle 60s/120s, "
-          "per-layer release, 307ms latency safe placement, and all 2.6.3 regressions.")
-    print(f"DIVIhud 2.7.1 ui_lang ({font_profile}) tests passed: EN-only subtitle/wrap/warning/POI/enemy/menu, ZH, BI & MITNC-1.0.")
+    print("SHD Joint Tactical Channel tests passed: 6 NS / 183 ADPCM clips, 170 bilingual captions, 9 speakers, "
+          "Shuffle Bag non-repeat, Fish Tacos continuity, friendly-fire HOTFIX disabled, tiered idle 60s/120s, "
+          "per-layer release, 307ms latency safe placement, and all 2.6.3-2.8.1 regressions.")
+    print(f"DIVIhud {VERSION} ({font_profile}) tests passed: EN-only/ZH/BI, MITNC-1.0, live-fixes, RawData facts & lively motion.")
     return frames
 
 

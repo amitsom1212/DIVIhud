@@ -1,6 +1,6 @@
-# DIVIhud 2.8.0 (Public Edition)
+# DIVIhud 2.8.1 (Public Edition)
 
-Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, dynamic stratagem ready pulses, enemy armor bars, 5-level TD2 hitmarkers with diamond weakspot X, 4-color floating damage column, dark-orange pulse scan & threat banner, non-bounce throw arc estimate & `D.strikes()` markers, and a 6-namespace SHD tactical voice channel.
+Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, continuous solid white backpack rail with intermittent scan sweep, dynamic stratagem ready pulses, enemy armor bars with tactical red damage-loss trails, 5-level TD2 hitmarkers with diamond weakspot X, 4-color floating damage column, solid crimson threat banner & dark-orange pulse scan, non-bounce throw arc estimate & `D.strikes()` markers, lively motion with subtle horizontal micro-scanlines & 1-3px parallax, and a 6-namespace SHD tactical voice channel.
 
 This Public Edition defaults to **pure English** across all HUD readouts, popups, subtitles, and MDL Settings, ships baked glyph sheets from the open-source **Rajdhani** typeface (SIL Open Font License 1.1), and lets you switch freely between **English / Bilingual (EN+ZH) / Chinese** in-game.
 

@@ -286,7 +286,19 @@ do
             ['sa-25 steel trooper'] = 1.3,
             ['sa-32 dynamo'] = 1.3,
         },
-        ids = {},
+        -- Objective signed 32-bit armor_set IDs for Servo-Assisted / throw-range passives (fact table only).
+        ids = {
+            [-622549180] = 1.3,
+            [-222833675] = 1.3,
+            [1010744048] = 1.3,
+            [1400802885] = 1.3,
+            [337681978] = 1.3,
+            [1934028230] = 1.3,
+            [190632838] = 1.3,
+            [-972263315] = 1.2,
+            [1247043334] = 1.2,
+            [182347545] = 1.2,
+        },
     }
     Arc.extra_armors = {}
 

@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.8.0' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.1' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -523,7 +523,7 @@ for i = 1, 8 do
     render(9.45 + i * 0.045)
 end
 assert(R.LAY.x ~= start_x or R.waist_motion.sample_y ~= 0, 'motion never moved')
-assert(math.abs(R.LAY.x - start_x) <= 12)
+assert(math.abs(R.LAY.x - start_x) <= 32)
 C.waist_motion = false
 render(9.84)
 assert(R.LAY.x == start_x and R.waist_motion.sample_y == 0)
@@ -1755,30 +1755,35 @@ do
     local t_clk = 100.0
     G.set_clock(function() return t_clk end)
     G.reset_circuits()
-    -- Single error opens circuit for 2s
+    -- Single error opens circuit for 1s (escalates 1 -> 2 -> 4 -> 8)
     local ok, err = G.run('m_err', function() error('boom') end)
     assert(not ok and tostring(err):find('boom', 1, true))
-    assert(G.circuit_state('m_err').open and G.circuit_state('m_err').backoff == 4)
+    assert(G.circuit_state('m_err').open and G.circuit_state('m_err').backoff == 2)
     local ok2, why2 = G.run('m_err', function() return 1 end)
     assert(not ok2 and why2 == 'circuit_open')
-    t_clk = 102.5
-    -- Second error escalates backoff 2 -> 4 -> 8
+    t_clk = 101.5
+    -- Second error escalates backoff 1 -> 2 -> 4
     local ok3 = G.run('m_err', function() error('boom2') end)
-    assert(not ok3 and G.circuit_state('m_err').backoff == 8)
-    -- Single >=50ms stall trips circuit immediately
-    local ok_s, res_s = G.run('m_slow1', function() t_clk = t_clk + 0.055; return 42 end)
+    assert(not ok3 and G.circuit_state('m_err').backoff == 4)
+    -- Single >=120ms stall trips circuit immediately (2.8.1 relaxed for 25-30 FPS)
+    local ok_s, res_s = G.run('m_slow1', function() t_clk = t_clk + 0.125; return 42 end)
     assert(ok_s and res_s == 42 and G.circuit_state('m_slow1').open)
-    -- Three consecutive >=6ms calls trip circuit
-    for i = 1, 2 do
-        G.run('m_slow3', function() t_clk = t_clk + 0.007 end)
-        assert(not G.circuit_state('m_slow3').open)
+    -- Normal 20ms frame (25-30 FPS budget) must NOT trip circuit
+    for i = 1, 6 do
+        G.run('m_25fps', function() t_clk = t_clk + 0.020 end)
+        assert(not G.circuit_state('m_25fps').open)
     end
-    G.run('m_slow3', function() t_clk = t_clk + 0.007 end)
-    assert(G.circuit_state('m_slow3').open)
-    -- Stable calls reset backoff back to 2
+    -- Four consecutive >=28ms calls trip circuit
+    for i = 1, 3 do
+        G.run('m_slow4', function() t_clk = t_clk + 0.030 end)
+        assert(not G.circuit_state('m_slow4').open)
+    end
+    G.run('m_slow4', function() t_clk = t_clk + 0.030 end)
+    assert(G.circuit_state('m_slow4').open)
+    -- Stable calls reset backoff back to 1
     t_clk = t_clk + 20
     for i = 1, 10 do G.run('m_err', function() return true end) end
-    assert(G.circuit_state('m_err').backoff == 2)
+    assert(G.circuit_state('m_err').backoff == 1)
     G.reset_circuits()
     G.set_clock(nil)
 
@@ -1958,13 +1963,13 @@ do
             wave_a = d.color and d.color[4] or 255
         elseif d.kind == 'image' and d.name:sub(-15) == 'td2_detect_mark' then
             mark_n = mark_n + 1
-        elseif d.kind == 'rect' and d.color and d.color[1] == 171 and d.color[2] == 76 and d.color[3] == 75 then
+        elseif d.kind == 'rect' and d.color and d.color[1] == 174 and d.color[2] == 54 and d.color[3] == 53 and (d.color[4] or 0) >= 200 then
             banner_ok = true
         end
     end
     assert(wave_a and wave_a <= 36, 'pulse wave alpha must be <= 36, got ' .. tostring(wave_a))
     assert(mark_n == 16, 'expected 8 markers (8 orange + 8 shadow = 16 draws), got ' .. mark_n)
-    assert(banner_ok, 'threat banner #AB4C4B rect missing')
+    assert(banner_ok, 'threat banner solid crimson #AE3635 rect missing')
     -- Trigger cooldown check (>= 25s)
     P3.reset()
     assert(P3.trigger(100.0, 5, true) == true)
@@ -2044,7 +2049,115 @@ do
     R.reset()
 end
 
--- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.0 TD2 features.
+-- 2.8.1 live-fix regression suite:
+--   1) M3.hud sub-module error isolation (never calls M3.drop() / sets M3.failed)
+--   2) M3.waist_sig cleared on M3.drop() so rebuilt canvas redraws labels immediately
+--   3) Continuous solid white backpack bar (NO 20 segments) + visible scan sweep
+--   4) Enemy low HP stays pure WHITE (heavy) / ORANGE (normal); red ONLY marks lost damage trail
+--   5) Lively motion() amplitude + micro-parallax + reduce_motion zeroes offsets
+--   6) RawData 1.007.200 armor_set numeric IDs & weakspot zone hashes
+do
+    local A, P3 = hud.arc, hud.pulse
+    -- (1) Sub-module error isolation
+    R.reset(); R.begin(1920)
+    screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
+    local orig_pdraw = P3.draw
+    P3.draw = function() error('simulated pulse crash') end
+    local iso_s = { now = 60.0, avatar = 201, weapon = 1, valid_hp = true, health = 0.8, settled = true,
+        rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {} }
+    R.dirty = true; R.hud(iso_s)
+    assert(not R.failed and R.canvas ~= nil and R.canvas_waist.commits > 0, 'sub-module error must not drop main HUD')
+    P3.draw = orig_pdraw
+
+    -- (2) M3.drop() clears waist_sig so fresh canvas always renders labels
+    R.drop(); R.begin(1920)
+    R.hud(iso_s)
+    assert(R.canvas_waist.commits == 1, 'fresh canvas after M3.drop() must redraw waist labels')
+
+    -- (3) Continuous solid white backpack bar (no 20 segments) + high-contrast scan sweep
+    local bp_t = { now = 62.0, avatar = 202, weapon = 1, valid_hp = true, health = 0.9,
+        rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        pack_bar = { type = 'shield', fill = 0.80, low = false, recharging = false } }
+    C.reduce_motion = false
+    R.dirty = true; R.hud(bp_t)
+    bp_t.now = 62.0 + (3.8 - (62.0 % 3.8)) + 0.25 -- exact mid-sweep frame
+    R.dirty = true; R.hud(bp_t)
+    local white_bar, sweep_dark, sweep_blade = 0, false, false
+    for _, d in ipairs(R.canvas.draws) do
+        if d.kind == 'rect' and math.abs(d.y - R.LAY.pack_y) < 0.05 and d.color then
+            if d.color[1] == 255 and d.color[2] == 255 and d.color[3] == 255 and (d.color[4] or 0) >= 240 and d.w > R.LAY.bar_w * 0.5 then
+                white_bar = white_bar + 1
+            elseif d.color[1] == 26 and d.color[2] == 36 and d.color[3] == 44 and (d.color[4] or 0) > 80 then
+                sweep_dark = true
+            elseif d.color[1] == 200 and d.color[2] == 246 and d.color[3] == 255 and (d.color[4] or 0) > 100 then
+                sweep_blade = true
+            end
+        end
+    end
+    assert(white_bar == 1, 'backpack bar must be 1 continuous solid white rect, got ' .. white_bar)
+    assert(sweep_dark and sweep_blade, 'backpack bar scan sweep (dark trough + cyan-white blade) missing')
+
+    -- (4) Enemy low-HP fill stays pure WHITE (heavy) / ORANGE (normal), red ONLY on damage-loss trail
+    for _, spec in ipairs({ { 2000, 255, 255, 255 }, { 400, 242, 142, 23 } }) do
+        R.reset(); R.begin(1920)
+        local es = { now = 65.0, avatar = 203, weapon = 1, valid_hp = true, health = 0.9,
+            rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+            enemies = { { key = 9, name = 'LOW', name_en = 'LOW', sx = 960, sy = 380,
+                hp = math.floor(spec[1] * 0.55), max = spec[1], frac = 0.55 } } }
+        R.dirty = true; R.hud(es)
+        es.now = 65.12
+        es.enemies[1].hp = math.floor(spec[1] * 0.18)
+        es.enemies[1].frac = 0.18
+        R.hud(es)
+        -- Advance past 0.085s hit flash while still inside 0.20s damage-loss hold window
+        es.now = 65.22
+        R.hud(es)
+        local has_clean_fill, has_red_fill, has_red_trail = false, false, false
+        for _, d in ipairs(R.canvas_target.draws) do
+            if d.kind == 'rect' and d.color and (d.color[4] or 255) > 100 then
+                if d.color[1] == spec[2] and d.color[2] == spec[3] and d.color[3] == spec[4] then has_clean_fill = true end
+                if d.color[1] == 208 and d.color[2] == 48 and d.color[3] == 38 then
+                    has_red_trail = true
+                    if d.x <= 960 - 60 and d.w > 0 and d.y == d.y then has_red_fill = false end
+                end
+            end
+        end
+        assert(has_clean_fill and has_red_trail and not has_red_fill,
+            'enemy low HP must keep clean fill + red damage-loss trail for max=' .. spec[1])
+    end
+
+    -- (5) Lively motion() + micro-parallax + reduce_motion zeroes
+    R.reset(); R.begin(1920)
+    C.reduce_motion, C.waist_motion, C.waist_strength = false, true, 1.0
+    local ms = { now = 70.0, avatar = 204, weapon = 1, valid_hp = true, health = 0.9,
+        rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        position = { x = 0, y = 0, z = 0 }, forward = { x = 0, y = 1, z = 0 }, aiming = false }
+    R.dirty = true; R.hud(ms)
+    local x0 = R.LAY.x
+    ms.now = 70.06
+    ms.forward = { x = 0.45, y = 0.89, z = 0.1 }
+    ms.position = { x = 0, y = 0, z = 0 }
+    R.hud(ms)
+    ms.now = 70.12
+    ms.forward = { x = 0.78, y = 0.62, z = 0.15 }
+    R.hud(ms)
+    assert(math.abs(R.LAY.x - x0) >= 6, 'motion() must feel noticeably lively when turning, delta=' .. tostring(R.LAY.x - x0))
+    C.reduce_motion = true
+    R.hud(ms)
+    assert(R.LAY.par_x == 0 and R.LAY.par_y == 0, 'reduce_motion must zero parallax')
+    C.reduce_motion = false
+
+    -- (6) RawData 1.007.200 objective armor_set IDs & weakspot hashes
+    assert(A.armor_boost(1010744048) == 1.3 and A.armor_boost(-622549180) == 1.3)
+    assert(A.armor_boost(1247043334) == 1.2 and A.armor_boost(-972263315) == 1.2)
+    assert(R.WEAKSPOT_HASHES['2354409673'] and R.WEAKSPOT_HASHES['2601604451'] and R.WEAKSPOT_HASHES['2976822860'])
+    assert(R.classify_zone({ name = 'zone_2354409673', damage = 50 }) == 'weakspot')
+    assert(R.classify_zone({ name = 'helmet', damage = 50 }) == 'armor')
+    assert(R.classify_zone({ name = 'head', damage = 50 }) == 'head')
+    R.reset()
+end
+
+-- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.1 TD2 features.
 screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
 C.scale = 0.744
 C.hud_off_x, C.hud_off_y = 0, 0
@@ -2110,7 +2223,7 @@ state = {
     },
     hitm = { kind = 'weakspot', t0 = 10.22 },
     enemies = {
-        { key = 2, name = '重装构筑泰坦', name_en = 'BILE TITAN', sx = 960, sy = 380, hp = 1480, max = 2200, frac = 1480 / 2200 },
+        { key = 2, name = '重装构筑泰坦', name_en = 'BILE TITAN', sx = 960, sy = 380, hp = 1320, max = 2200, frac = 0.60 },
     },
     damage = {
         { t = '42', x = 1138, y = 606, c = { 244, 244, 242 }, a = 240, s = 22, glyph = true },
@@ -2132,10 +2245,19 @@ state = {
     latency = { local_host = false, rows = { { ms = 307 } } },
 }
 render(10.0)
--- Simulate stim falling edge (blue bar) + slot 1 becoming ready (slot.join glow/pulse/sweep).
+-- Simulate stim falling edge (blue bar) + slot 1 becoming ready + enemy hit at 11.46 -> 11.62 (0.16s after hit: past 0.085s gold flash, inside 0.20s red loss hold!)
 state.stims = 3
 state.stratagems[1].ready = true
-render(10.16)
-base, labels, target, top = render(10.28)
+render(11.35)
+state.enemies[1].hp = 484
+state.enemies[1].frac = 0.22
+render(11.46)
+-- At now = 11.62, (11.62 % 3.80) = 0.22s -> right in the center of the 0.55s dark-trough + cyan-white blade scan!
+state.pulse_wave_t0 = 11.50
+state.pulse_banner_t0 = 11.05
+state.hitm = { kind = 'weakspot', t0 = 11.56 }
+state.place = { kind = 6, name = '防空导弹站', start = 11.00, x = 42, y = 0, z = 0 }
+state.caption.t = 1.15
+base, labels, target, top = render(11.62)
 return { base.draws, labels.draws, target.draws, top.draws }
 

@@ -7,7 +7,11 @@ do
     local cold={172,223,239}
 
     function Materials.paint(name,x,y,w,h,tint,a)
-        if w<=0 or h<=0 then return end
+        if not M3.canvas or type(name)~='string' or type(tint)~='table' then return end
+        x,y,w,h,a=tonumber(x),tonumber(y),tonumber(w),tonumber(h),tonumber(a)
+        if not (x and y and w and h and a) then return end
+        if x~=x or y~=y or w~=w or h~=h or a~=a then return end
+        if w<=0 or h<=0 or a<=0 then return end
         M3.canvas:image(root..name,x,y,w,h,{color=col(tint,math.max(0,math.min(255,a)))})
         M3.ri,M3.pri=M3.ri+1,M3.pri+1
     end
