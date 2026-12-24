@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.8.6' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.7' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -1526,7 +1526,7 @@ do
     render(4.05)
     local red_lines = 0
     for _, d in ipairs(R.canvas_top.draws) do
-        if d.kind == 'line' and d.color and d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72 then red_lines = red_lines + 1 end
+        if d.kind == 'line' and d.color and ((d.color[1] == 216 and d.color[2] == 52 and d.color[3] == 64) or (d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72)) then red_lines = red_lines + 1 end
     end
     assert(red_lines == 8, 'expected 8 kill #C33848 strokes (4 X + 4 flash), got ' .. red_lines)
 
@@ -1889,13 +1889,13 @@ do
     for _, d in ipairs(R.canvas_top.draws) do
         if d.kind == 'triangle' then
             tri_n = tri_n + 1
-            if d.color and d.color[1] == 226 and d.color[2] == 186 and d.color[3] == 84 then y_tri = y_tri + 1 end
+            if d.color and d.color[1] == 230 and d.color[2] == 190 and d.color[3] == 82 then y_tri = y_tri + 1 end
         end
     end
     assert(tri_n == 16 and y_tri == 8, string.format('weakspot diamond expected 16 tris (8 yellow), got %d (%d)', tri_n, y_tri))
     -- kill thick red X (#C33848) + head (#DF433D) + armor (#73AFAD) + hit (#B93C4C)
     for _, spec in ipairs({
-        { 'kill', 195, 56, 72 },
+        { 'kill', 216, 52, 64 },
         { 'head', 223, 67, 61 },
         { 'armor', 115, 175, 173 },
         { 'hit', 185, 60, 76 },
@@ -2199,7 +2199,7 @@ do
     R.dirty = true; R.hud(hm_s)
     local near_center, near_ret = 0, 0
     for _, d in ipairs(R.canvas_top.draws) do
-        if d.kind == 'line' and d.color and d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72 then
+        if d.kind == 'line' and d.color and ((d.color[1] == 216 and d.color[2] == 52 and d.color[3] == 64) or (d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72)) then
             if math.abs(d.x - 960) < 40 and math.abs(d.y - 540) < 40 then near_center = near_center + 1 end
             if math.abs(d.x - 1320) < 40 and math.abs(d.y - 310) < 40 then near_ret = near_ret + 1 end
         end
@@ -2306,8 +2306,8 @@ do
     S.hud_world, S.hud_world_t = 'mw', (S.now or 0) - 10
     S.cam_cache, S.cam_frame = nil, nil
     local rx, ry, dep = R.project_fn(0, 20, 1)
-    assert(rx and ry and math.abs(rx - 1200) < 0.01 and math.abs(ry - 300) < 0.01 and math.abs(dep - 20) < 0.01,
-        'project_fn must scale physical 2560x1440 -> 1920x1080 ref px, got ' .. tostring(rx) .. ',' .. tostring(ry))
+    assert(rx and ry and math.abs(rx - 1200) < 0.01 and math.abs(ry - 780) < 0.01 and math.abs(dep - 20) < 0.01,
+        'project_fn must scale physical 2560x1440 -> 1920x1080 ref px and flip Y, got ' .. tostring(rx) .. ',' .. tostring(ry))
     assert(R.project_fn(0, -5, 1) == nil, 'project_fn must cull behind-camera depth <= 0.5')
     _G.stingray, S.aim_cam, S.aim_fwd, screen = prev_sr, prev_cam, prev_fwd, prev_sc
     S.cam_cache = nil
@@ -2351,7 +2351,7 @@ do
     R.dirty = true; R.hud(ha_s)
     local at_mid, at_ret = 0, 0
     for _, d in ipairs(R.canvas_top.draws) do
-        if d.kind == 'line' and d.color and d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72 then
+        if d.kind == 'line' and d.color and ((d.color[1] == 216 and d.color[2] == 52 and d.color[3] == 64) or (d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72)) then
             if math.abs(d.x - 960) < 40 and math.abs(d.y - 540) < 40 then at_mid = at_mid + 1 end
             if math.abs(d.x - 1320) < 40 and math.abs(d.y - 280) < 40 then at_ret = at_ret + 1 end
         end
@@ -2361,7 +2361,7 @@ do
     R.dirty = true; R.hud(ha_s)
     local at_ret2 = 0
     for _, d in ipairs(R.canvas_top.draws) do
-        if d.kind == 'line' and d.color and d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72 then
+        if d.kind == 'line' and d.color and ((d.color[1] == 216 and d.color[2] == 52 and d.color[3] == 64) or (d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72)) then
             if math.abs(d.x - 1320) < 40 and math.abs(d.y - 280) < 40 then at_ret2 = at_ret2 + 1 end
         end
     end
@@ -2502,7 +2502,7 @@ do
         s = 1.0,
     }
     A.draw_compass(cctx, { x = 0, y = 0, z = 0 }, {}, 'bi')
-    assert(c_lines == 48 and has_w and has_a and has_sh and max_th >= 2.8, 'compass brightness/thickness/shadow check failed')
+    assert(c_lines == 48 and has_w and has_a and has_sh and max_th >= 4.2, 'compass brightness/thickness/shadow check failed')
 
     -- (4) Pulse progressive reveal (0.05s fuzzy capture vs 0.55s crisp tight lock)
     R.reset(); R.begin(1920); P3.reset()
@@ -2561,7 +2561,143 @@ do
     R.reset()
 end
 
--- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.6 TD2 features.
+-- 2.8.7 regression suite:
+--   1) P0 Y-flip proof (me_feet bottom-left -> lower half, me_head above me_feet) + proj_diag fields
+--   2) Per-render-frame camera cache (M3.cam_seq) never stalls at 10Hz tick S.now
+--   3) 3-wave chained pulse scan (3.55s cadence, 1.00/0.78/0.56 gain) + 0.22s segmented shock arc
+--   4) scan3d upgraded WIDTH=2.2, STRENGTH=4.8, gain scaling preserved
+--   5) Punchy kill/head hitmarkers (1.38x pop, 0.40s linger, shock ring, 0.06s head white core)
+--   6) Ground compass bold strokes (2.6/3.4/4.2*s, shadow +1.4*s, labels 13/15*s)
+do
+    local S = hud.state
+    local P3 = hud.pulse
+    local S3 = R.scan3d
+    local A = R.arc
+
+    -- (1) Y-flip proof & proj_diag
+    local prev_sr, prev_sc, prev_player = rawget(_G, 'stingray'), screen, S.player
+    screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
+    local cam_calls = 0
+    _G.stingray = {
+        Application = { main_world = function() return 'mw287' end },
+        World = {
+            units_by_resource = function() cam_calls = cam_calls + 1; return { 'u_main' } end,
+            debug_camera_pose = function() return { t = { x = 0, y = -8, z = 2 }, f = { x = 0, y = 1, z = 0 } } end,
+        },
+        Unit = { camera = function() return { id = 'c287' } end },
+        Matrix4x4 = { translation = function(p) return p.t end, forward = function(p) return p.f end },
+        Vector3 = function(x, y, z) return { x = x, y = y, z = z } end,
+        Camera = {
+            world_pose = function() return { t = { x = 0, y = -8, z = 2 }, f = { x = 0, y = 1, z = 0 } } end,
+            -- Bottom-left origin (Y-up): higher world z -> larger raw y
+            world_to_screen = function(_, v) return { x = 960 + v.x * 20, y = 200 + v.z * 177.78 } end,
+        },
+    }
+    S.hud_world, S.hud_world_t = 'mw287', -10
+    S.player = { position = { x = 0, y = 0, z = 0 } }
+    S.proj_diag_logged = false
+    S.cam_cache, S.cam_frame = nil, nil
+    R.cam_seq = 1
+    local _, vy_feet = R.project_fn(0, 0, 0)
+    local _, vy_head = R.project_fn(0, 0, 1.8)
+    assert(vy_feet and vy_head and vy_feet > 700 and vy_head < vy_feet,
+        string.format('Y-flip failed: feet=%.1f head=%.1f (expected head < feet & feet in lower screen)', vy_feet or -1, vy_head or -1))
+    assert(S.proj_diag_logged == true and S.cam_cache_mode == 'render_seq')
+    -- (2) Same cam_seq hits cache; bumped cam_seq refreshes even when S.now stays constant
+    local calls_before = cam_calls
+    S.now = 100.0
+    hud.mod.get_camera()
+    assert(cam_calls == calls_before, 'same cam_seq must reuse frame camera cache')
+    R.cam_seq = 2
+    hud.mod.get_camera()
+    assert(cam_calls == calls_before + 1, 'bumped cam_seq must refresh camera even if S.now is unchanged')
+    _G.stingray, screen, S.player = prev_sr, prev_sc, prev_player
+    S.cam_cache, S.cam_frame, R.cam_seq = nil, nil, nil
+
+    -- (3) 3-wave chained pulse scan + 0.22s center shock arc
+    P3.reset()
+    local prev_waves = C.pulse_waves
+    local prev_s3_start = S3.start
+    local s3_calls, cue_calls = {}, 0
+    local prev_cue_fn = hud.cue and hud.cue.on_pulse_scan
+    S3.start = function(t, pos, col, gain) s3_calls[#s3_calls + 1] = { t = t, gain = gain } end
+    if hud.cue then hud.cue.on_pulse_scan = function() cue_calls = cue_calls + 1 end end
+    C.pulse_waves = 3
+    P3.manual_trigger(10.0, 4, false)
+    assert(#s3_calls == 1 and math.abs(s3_calls[1].gain - 1.0) < 1e-4)
+    local pst = P3.state()
+    assert(pst.wave_idx == 1 and pst.waves_total == 3 and math.abs(pst.next_wave_t - 13.55) < 1e-4)
+    R.reset(); R.begin(1920); R.dirty = true
+    R.hud({ now = 13.60, avatar = 401, valid_hp = true, health = 0.9, rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {} })
+    assert(pst.wave_idx == 2 and #s3_calls == 2 and math.abs(s3_calls[2].gain - 0.78) < 1e-4)
+    R.dirty = true
+    R.hud({ now = 17.20, avatar = 401, valid_hp = true, health = 0.9, rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {} })
+    assert(pst.wave_idx == 3 and pst.next_wave_t == nil and #s3_calls == 3 and math.abs(s3_calls[3].gain - 0.56) < 1e-4)
+    assert(cue_calls <= 1, 'follow-up pulse waves must not re-fire voice cues')
+    S3.start = prev_s3_start
+    if hud.cue then hud.cue.on_pulse_scan = prev_cue_fn end
+    -- Shock arc visible at age=0.06, gone at age=0.30
+    local function count_shock_lines(age)
+        R.reset(); R.begin(1920); R.dirty = true
+        R.hud({ now = 20.0 + age, avatar = 402, valid_hp = true, health = 0.9, rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+            pulse_wave_t0 = 20.0 })
+        local cnt, max_a = 0, 0
+        for _, d in ipairs(R.canvas_top.draws) do
+            if d.kind == 'line' and d.color and ((d.color[1] == 255 and d.color[2] == 248 and d.color[3] == 236)
+                or (d.color[1] == 232 and d.color[2] == 128 and d.color[3] == 52)) then
+                cnt = cnt + 1
+                if (d.color[4] or 0) > max_a then max_a = d.color[4] or 0 end
+            end
+        end
+        return cnt, max_a
+    end
+    local sc_on, sa_on = count_shock_lines(0.06)
+    local sc_off = count_shock_lines(0.30)
+    assert(sc_on >= 8 and sa_on <= 185 and sc_off == 0,
+        string.format('pulse shock arc mismatch: on=%d (a=%d) off=%d', sc_on, sa_on, sc_off))
+    C.pulse_waves = prev_waves
+
+    -- (4) scan3d upgraded parameters
+    assert(S3.WIDTH == 2.2 and S3.STRENGTH == 4.8 and S3.WAVE_COUNT == 3 and S3.WAVE_INTERVAL == 3.55)
+
+    -- (5) Punchy kill & head hitmarkers
+    local function draw_hm(kind, age)
+        R.reset(); R.begin(1920); R.dirty = true
+        R.hud({ now = 30.0 + age, avatar = 403, valid_hp = true, health = 0.9, rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+            hitm = { kind = kind, t0 = 30.0 } })
+        local ring_n, white_n, max_ra, kill_n = 0, 0, 0, 0
+        for _, d in ipairs(R.canvas_top.draws) do
+            if d.kind == 'line' and d.color then
+                if d.color[1] == 216 and d.color[2] == 52 and d.color[3] == 64 then kill_n = kill_n + 1 end
+                if d.color[1] == 255 and d.color[2] == 230 and d.color[3] == 200 then
+                    ring_n = ring_n + 1
+                    if (d.color[4] or 0) > max_ra then max_ra = d.color[4] or 0 end
+                end
+                if d.color[1] == 255 and d.color[2] == 255 and d.color[3] == 255 then white_n = white_n + 1 end
+            end
+        end
+        return kill_n, ring_n, max_ra, white_n
+    end
+    local kn1, rn1, mra1 = draw_hm('kill', 0.05)
+    local kn2, rn2 = draw_hm('kill', 0.35)
+    local _, _, _, hwn = draw_hm('head', 0.03)
+    assert(kn1 >= 4 and rn1 >= 12 and mra1 <= 160 and kn2 >= 4 and rn2 == 0 and hwn >= 4,
+        string.format('2.8.7 hitmarker failed: k1=%d r1=%d ra=%d k2=%d r2=%d hw=%d', kn1, rn1, mra1, kn2, rn2, hwn))
+
+    -- (6) Ground compass bolder strokes & enlarged labels
+    local ths, lbl_sz = {}, {}
+    A.draw_compass({
+        line = function(_, _, _, _, th) ths[string.format('%.1f', th)] = true end,
+        label = function(_, _, _, sz) lbl_sz[string.format('%.0f', sz)] = true end,
+        project = function(x, y) return 960 + x * 40, 540 - y * 40, 10 end,
+        s = 1.0,
+    }, { x = 0, y = 0, z = 0 }, {}, 'bi')
+    assert(ths['2.6'] and ths['3.4'] and ths['4.2'] and ths['4.0'] and ths['4.8'] and ths['5.6'], 'compass stroke widths mismatch')
+    assert(lbl_sz['13'] and lbl_sz['15'], 'compass label sizes mismatch')
+    R.reset()
+end
+
+-- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.7 TD2 features.
 screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
 C.scale = 0.744
 C.hud_off_x, C.hud_off_y = 0, 0

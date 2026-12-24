@@ -1,4 +1,4 @@
-# DIVIhud 2.8.6 (Public Edition)
+# DIVIhud 2.8.7 (Public Edition)
 
 Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, slender end-capped continuous white backpack rail with feathered glass sheen, dynamic stratagem ready pulses, Fig.2-styled tier-colored unsegmented enemy HP bars (red/purple/gold) with a narrow 6-segment weakpoint bar above, refined center-anchored 5-level TD2 hitmarkers with diamond weakspot X, 4-color floating damage column, frosted crimson threat banner & dual-wave amber pulse scan with 4-corner lock brackets + 1px stems, non-bounce throw arc estimate & `D.strikes()` markers, Stingray bone world-anchor follow with 2-4px parallax, and a 6-namespace SHD tactical voice channel.
 
@@ -10,6 +10,12 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 - **HD2 Data Hub `0.7.5`**
 - Pure Lua 5.1 runtime (no LuaJIT / `ffi` / `bit` / `PhysicsWorld.raycast`); EAC-compatible MDL3 addon packaging
 - Enable only one HUD overlay mod at a time
+
+## Highlights (2.8.7)
+
+- **World Projection Y-Flip & Per-Frame Camera Cache**: Fixed `M3.project_fn` bottom-left-to-top-left Y inversion (`M3.sh - sy * py`) so the ground compass stays welded to your feet and enemy lock markers track camera pitch accurately; eliminated low-rate camera caching lag via per-render-frame `M3.cam_seq`.
+- **3-Wave High-Impact Pulse Scan**: Emits 3 consecutive amber-orange scan waves (`pulse_waves`, default 3, 3.55s interval, descending gains 1.00/0.78/0.56) with stronger `scan3d` parameters (`strength=4.8`, `width=2.2m`), a crisp `0.22s` segmented center shock arc, and a tighter frosted crimson threat banner.
+- **Punchier Kill/Weakspot/Head Hitmarkers & Bolder Ground Compass**: Added `1.38x -> 1.0x` kill pop with `0.40s` linger, inner burst ticks, restrained `0.18s` shock ring, sharper `#E6BE52` diamond weakspot snap, `0.06s` white headshot core flash, and thicker ground compass ticks (`2.6/3.4/4.2*s`, labels `13/15*s`).
 
 ## Highlights (2.8.6)
 

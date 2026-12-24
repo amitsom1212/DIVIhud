@@ -1,4 +1,4 @@
-"""Build Arsenal ZIPs for DIVIhud 2.8.6 (scan3d callable probe, debug_camera_pose world-binding, bold compass, progressive scan reveal, siege_engine fix & amber strike scan rings)."""
+"""Build Arsenal ZIPs for DIVIhud 2.8.7 (Y-flip world-projection fix, render-frame camera cache, 3-wave punchy pulse scan, impact hitmarkers & bold compass)."""
 import argparse
 import hashlib
 import importlib.util
@@ -17,8 +17,8 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.6.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.6-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.7.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.7-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
@@ -29,7 +29,7 @@ HOLOHUD_PATCH0 = get_path(
 )
 SCAN3D_MATERIAL_ID = 0x1A546173117E32AD  # content/HolographicHUD/material/scan_root (authorized 2026-12-24 by Ahkmenrah)
 MOD = "mods/local/division_hud"
-VERSION = "2.8.6"
+VERSION = "2.8.7"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -256,7 +256,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     if scan3d_res is not None:
         patched, gpu = append_extra_resources(patched, gpu, [scan3d_res])
     manifest = json.loads(base["manifest.json"])
-    manifest["Version"] += 20
+    manifest["Version"] += 21
     mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
     holo_auth_bytes = (ROOT / "licenses" / "HolographicHUD-scan-shader-AUTH.txt").read_bytes()
     if profile == "ofl":
@@ -280,6 +280,19 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
         )
         changelog_en = (
             f"# {VERSION} (DIVIhud Public)\n\n"
+            "- **[P0 Fix] World Projection Y-Flip & Render-Frame Camera Cache**: Flipped `M3.project_fn` from Stingray "
+            "`world_to_screen` bottom-left origin (Y-up) into MDL3.gui top-left origin (`M3.sh - sy * py`), fixing the "
+            "overhead compass \"halo\" and inverted pitch tracking; switched `M.get_camera()` caching from tick `S.now` "
+            "to per-render-frame `M3.cam_seq` with `feet_raw_y`/`head_raw_y` proof logging in `proj_diag:`.\n"
+            "- **[P1] Multi-Wave High-Impact Pulse Scan**: Default 3 consecutive waves (`CFG.pulse_waves`, 3.55s interval, "
+            "1.00/0.78/0.56 descending gains), stronger daylight `scan3d` wave (`STRENGTH=4.8`, `WIDTH=2.2m`), crisp "
+            "`0.22s` segmented crosshair shock-arc flash on trigger, and tighter high-contrast frosted crimson banner.\n"
+            "- **[P1] Punchier Kill / Weakspot / Head Hitmarkers**: Enhanced `kill` burst (`1.38x -> 1.0x` snap pop, "
+            "`0.40s` linger, white-to-amber inner ticks, restrained `0.18s` shock ring), sharper `#E6BE52` diamond "
+            "weakspot snap, and `0.06s` white headshot core flash (stays dead-center by default).\n"
+            "- **[P1] Bolder Ground Compass**: Thickened ticks to `2.6/3.4/4.2*s` (`+1.4*s` dark shadow) and enlarged "
+            "cardinal labels (`13*s` / North `15*s`).\n\n"
+            "# 2.8.6 (DIVIhud Public)\n\n"
             "- **[P0 Fix] `scan3d` Native API Probe**: Replaced rigid `type()=='table'` / `'function'` checks with "
             "`rawget` (supporting `sr.*` and `_G.*`) + `is_ns` (`table`/`userdata`) + `callable` (`__call` metatable), "
             "resolving the false `ProceduralMesh/RenderBuffer API missing` skip on MDL3.6, and added exact per-field "

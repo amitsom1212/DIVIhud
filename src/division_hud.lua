@@ -124,7 +124,8 @@ local CFG = {
     comms_subtitles = true,
     hitmarker = true,
     hitmarker_anchor = 'fixed', -- 'fixed' (screen center) | 'reticle' (follow dynamic crosshair)
-    pulse_3d_strength = 3.8,
+    pulse_3d_strength = 4.8,
+    pulse_waves = 3,
     pulse_3d_rings = true,
     holo_pillars = true,
     rangefinder = true,
@@ -1920,9 +1921,9 @@ local function hitmarker(state)
     if type(hm) ~= 'table' or not hm.t0 then return end
     local now = tonumber(state.now) or 0
     local kind = hm.kind or 'hit'
-    -- Slice 2 (v2 TD2 5-level hitmarker): kill > head > weakspot > armor > hit
-    local dur = kind == 'kill' and 0.28
-        or (kind == 'head' and 0.24
+    -- 2.8.7 (v2 TD2 5-level hitmarker with punchier kill/weakspot/head impact): kill > head > weakspot > armor > hit
+    local dur = kind == 'kill' and 0.40
+        or (kind == 'head' and 0.26
         or (kind == 'weakspot' and 0.36
         or (kind == 'armor' and 0.20 or 0.18)))
     local age = now - hm.t0
@@ -1959,21 +1960,21 @@ local function hitmarker(state)
     end
 
     if kind == 'weakspot' then
-        -- 2.8.2 refined minimalist tapered diamond yellow X #E2BA54 (crisp, airy center)
-        local ycol = { 226, 186, 84 }
-        local shrink = k < 0.18 and (0.95 + 0.05 * (k / 0.18)) or math.max(0.58, 1 - 0.42 * ((k - 0.18) / 0.82))
-        local r_in = 3.4 * s * shrink
-        local r_mid = 7.6 * s * shrink
-        local r_out = 12.6 * s * shrink
-        local half_w = 1.45 * s * shrink
-        local tip_w = 0.28 * s * shrink
+        -- 2.8.7 punchier minimalist tapered diamond yellow X #E6BE52 (crisp snap pop, airy center)
+        local ycol = { 230, 190, 82 }
+        local pop = k < 0.16 and (1.28 - 0.28 * (k / 0.16)) or math.max(0.58, 1 - 0.42 * ((k - 0.16) / 0.84))
+        local r_in = 3.2 * s * pop
+        local r_mid = 8.0 * s * pop
+        local r_out = 13.6 * s * pop
+        local half_w = 1.65 * s * pop
+        local tip_w = 0.26 * s * pop
         local d = 0.70710678
         for _, sx in ipairs({ -1, 1 }) do
             for _, sy in ipairs({ -1, 1 }) do
                 local ux, uy = sx * d, sy * d
                 local px, py = -uy, ux
                 -- Whisper-thin low-alpha shadow backing
-                local ol_m = half_w + 0.45 * s
+                local ol_m = half_w + 0.50 * s
                 M3.triangle(cx + ux * (r_in - 0.35 * s), cy + uy * (r_in - 0.35 * s),
                     cx + ux * r_mid + px * ol_m, cy + uy * r_mid + py * ol_m,
                     cx + ux * (r_out + 0.45 * s), cy + uy * (r_out + 0.45 * s), dark, oa)
@@ -1993,15 +1994,17 @@ local function hitmarker(state)
     end
 
     local inner, len, th, c
+    local kill_pop = (kind == 'kill') and (k < 0.22 and (1.38 - 0.38 * (k / 0.22)) or 1.0) or 1.0
     if kind == 'kill' then
-        inner = (5.2 + 5.5 * ease) * s
-        len = 11.2 * s
-        th = math.max(1.8, 2.5 * s)
-        c = { 195, 56, 72 } -- #C33848
+        inner = (5.0 + 4.8 * ease) * s * kill_pop
+        len = 12.2 * s * kill_pop
+        th = math.max(2.0, 2.9 * s * (0.9 + 0.1 * kill_pop))
+        c = { 216, 52, 64 } -- #D83440 punchier TD2 kill crimson
     elseif kind == 'head' then
-        inner = (4.8 + 3.4 * ease) * s
-        len = 10.2 * s
-        th = math.max(1.4, 2.0 * s)
+        local hpop = k < 0.18 and (1.22 - 0.22 * (k / 0.18)) or 1.0
+        inner = (4.6 + 3.2 * ease) * s * hpop
+        len = 10.8 * s * hpop
+        th = math.max(1.5, 2.2 * s)
         c = { 223, 67, 61 } -- #DF433D
     elseif kind == 'armor' then
         inner = (4.6 + 2.5 * ease) * s
@@ -2025,14 +2028,42 @@ local function hitmarker(state)
             -- Ultra-thin low-alpha shadow backing prevents washout without chunky dark borders
             line(x1, y1, x2, y2, th + 1.0 * s, dark, oa)
             line(x1, y1, x2, y2, th, c, alpha)
+            -- 2.8.7: Crisp 0.06s pure-white inner flash core on headshot
+            if kind == 'head' and age < 0.06 then
+                local ha = math.floor(255 * (1 - age / 0.06))
+                line(x1, y1, x2, y2, math.max(1.0, 1.15 * s), { 255, 255, 255 }, ha)
+            end
         end
     end
 
     if kind == 'kill' then
-        -- 2 delicate inner orange ticks echoing TD2 kill X
+        -- 2 crisp inner burst ticks (pure white first 0.10s, then tactical amber-orange #E98231)
+        local tcol = age < 0.10 and { 255, 248, 232 } or { 233, 130, 49 }
+        local ta = math.floor(alpha * (age < 0.10 and 1.0 or 0.92))
         local ty = cy
         for _, sx in ipairs({ -1, 1 }) do
-            line(cx + sx * 4.2 * s, ty, cx + sx * 7.6 * s, ty, math.max(1, 1.2 * s), { 233, 130, 49 }, alpha)
+            line(cx + sx * 4.0 * s * kill_pop, ty, cx + sx * 8.4 * s * kill_pop, ty,
+                math.max(1.1, 1.45 * s), tcol, ta)
+        end
+        -- Restrained 0.18s radial shock ring (alpha <= 160)
+        if age < 0.18 then
+            local rk = age / 0.18
+            local re = 1 - (1 - rk) ^ 2
+            local rr = (14.5 + 17.5 * re) * s
+            local ra = math.floor(160 * (1 - rk * rk))
+            if ra > 0 then
+                local segs = 16
+                local px, py
+                for step = 0, segs do
+                    local ang = (step / segs) * 2 * math.pi
+                    local nx = cx + math.cos(ang) * rr
+                    local ny = cy + math.sin(ang) * rr
+                    if px then
+                        line(px, py, nx, ny, math.max(1.0, 1.3 * s), { 255, 230, 200 }, ra)
+                    end
+                    px, py = nx, ny
+                end
+            end
         end
     end
 
@@ -2233,6 +2264,7 @@ end
 
 function M3.hud(state)
     if not M3.canvas or M3.failed then return end
+    M3.cam_seq = (M3.cam_seq or 0) + 1 -- 2.8.7: per-render-frame camera cache key (never stalls at 10Hz tick)
     local base = M3.canvas
     M3.hidden = false
     local now = tonumber(state.now) or 0
@@ -2782,7 +2814,7 @@ end
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.8.6', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.7', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -2874,6 +2906,7 @@ local OPT = {
         pulse_scan = 'division_hud.pulse_scan',
         pulse_3d = 'division_hud.pulse_3d',
         pulse_3d_strength = 'division_hud.pulse_3d_strength',
+        pulse_waves = 'division_hud.pulse_waves',
         pulse_3d_rings = 'division_hud.pulse_3d_rings',
         holo_pillars = 'division_hud.holo_pillars',
         pulse_test = 'division_hud.pulse_test',
@@ -3150,9 +3183,13 @@ local function register_settings()
     reg('pulse_3d', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and '3D Holo Scan Wave' or '3D 全息扫描波',
         description=EN_MENU and 'Use the authorized HolographicHUD scan_root 3D world-space shader wave when available (falls back automatically to pure 2D).' or '可用时启用已获授权的 HolographicHUD scan_root 3D 贴地/贴墙扫描波（不可用时自动无缝回退纯 2D）。' })
-    reg('pulse_3d_strength', { type='slider', min=1.0, max=6.0, step=0.2, default=3.8, mod=MOD, mod_id=MID,
+    reg('pulse_3d_strength', { type='slider', min=1.0, max=6.5, step=0.2, default=4.8, mod=MOD, mod_id=MID,
         label=EN_MENU and '3D Scan Wave Intensity' or '3D 扫描波强度',
-        description=EN_MENU and 'Adjust brightness of the world-space 3D scan wave (default 3.8 for bright daylight visibility).' or '调节 3D 贴地/贴墙扫描波亮度（默认 3.8，兼顾白天室外清晰度）。' })
+        description=EN_MENU and 'Adjust brightness of the world-space 3D scan wave (default 4.8 for bright daylight impact).' or '调节 3D 贴地/贴墙扫描波亮度（默认 4.8，兼顾白天室外冲击力）。' })
+    reg('pulse_waves', { type='choice', choices=EN_MENU and {'1 Wave','2 Waves','3 Waves','4 Waves','5 Waves'} or {'1 轮','2 轮','3 轮','4 轮','5 轮'},
+        default=3, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Pulse Repeat Waves' or '脉冲连扫轮数',
+        description=EN_MENU and 'Number of consecutive scan waves emitted per pulse trigger (default 3, descending intensity).' or '每次触发脉冲后连续发射的扫描波轮数（默认 3 轮，逐轮衰减收尾）。' })
     reg('pulse_3d_rings', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and '3D Enemy Lock Rings' or '3D 敌方脚环',
         description=EN_MENU and 'Project tier-colored 3D ground rings (mode 0.01) under up to 8 scanned enemies using scan_root.' or '复用 scan_root 隐藏模式 0.01，在最多 8 个被扫敌人脚下投射红/紫/金 3D 贴地锁定环。' })
@@ -3516,11 +3553,20 @@ local function register_settings()
     end
     do
         local p3s = tonumber(getv('pulse_3d_strength', nil))
-        if p3s then CFG.pulse_3d_strength = math.max(1.0, math.min(6.0, p3s)) end
+        if p3s then CFG.pulse_3d_strength = math.max(1.0, math.min(6.5, p3s)) end
         watch('pulse_3d_strength', function(v)
             local n = tonumber(v)
-            if n then CFG.pulse_3d_strength = math.max(1.0, math.min(6.0, n)) end
+            if n then CFG.pulse_3d_strength = math.max(1.0, math.min(6.5, n)) end
         end)
+    end
+    do
+        local function apply_pw(v)
+            local n = tonumber(v)
+            if not n and type(v) == 'string' then n = tonumber(v:match('^(%d+)')) end
+            if n then CFG.pulse_waves = math.max(1, math.min(5, math.floor(n + 0.5))) end
+        end
+        apply_pw(getv('pulse_waves', nil))
+        watch('pulse_waves', apply_pw)
     end
     watch('pulse_test', function(v)
         if v == 2 or v == 'Trigger Now' or v == '立即扫描一次' then
@@ -4695,8 +4741,13 @@ function M.get_camera()
     local sr = rawget(_G, 'stingray') or rawget(_G, 's3d')
     if type(sr) ~= 'table' then return nil end
     local now = S.now or 0
-    -- [1.0.66] 同一帧里准星、伤害数字、敌人血条都要相机：一帧只查一次引擎。
-    if S.cam_frame == now and S.cam_cache then return S.cam_cache, sr end
+    -- 2.8.7: Cache camera once per render frame (RenderM3.cam_seq), falling back to S.now
+    -- only if M3.hud hasn't run yet. Prevents stale 10Hz camera lag during fast flicks!
+    local cam_seq = RenderM3 and RenderM3.cam_seq
+    local cache_key = cam_seq or now
+    local cache_mode = cam_seq and 'render_seq' or 'tick_now'
+    S.cam_cache_mode = cache_mode
+    if S.cam_frame == cache_key and S.cam_cache then return S.cam_cache, sr end
     local okw, w = pcall(sr.Application.main_world)
     if not okw or not w then return nil end
     if hud_world_paused(w) then return nil end
@@ -4831,7 +4882,7 @@ function M.get_camera()
         end
     end
     S.active_cam_pos, S.active_cam_fwd, S.active_cam_src, S.cams_n = act_pos, act_fwd, act_src, n
-    S.cam_cache, S.cam_frame = cam, now
+    S.cam_cache, S.cam_frame = cam, cache_key
     -- [1.0.65 诊断] 换图后相机选择：打印相机数量、每个相机把参考点投到屏幕的坐标与误差。
     -- 只写日志（10 秒最多一行），确认问题后删除。
     do
@@ -4959,19 +5010,32 @@ M3.project_fn = function(x, y, z)
     end
     local px = tonumber(M3.px) or 1
     local py = tonumber(M3.py) or 1
+    local sh = tonumber(M3.sh) or 1080
     if px <= 0 then px = 1 end
     if py <= 0 then py = 1 end
+    -- 2.8.7 (P0 Y-flip fix): Stingray Camera.world_to_screen returns bottom-left origin (Y-up),
+    -- matching `damage` (L959 `M3.sh - y - size`). Flip into MDL3.gui top-left origin (Y-down)
+    -- so ground compass stays at the player's feet (never an overhead "halo") and enemy lock
+    -- brackets track pitch/yaw accurately in 3D world space.
+    local y_flipped = true
     if not S.proj_diag_logged then
         S.proj_diag_logged = true
         local mp = (type(S.player) == 'table' and S.player.position) or {}
-        log(string.format('proj_diag: cams=%s src=%s cam=(%.1f,%.1f,%.1f) me=(%.1f,%.1f,%.1f) raw=(%.1f,%.1f) depth=%s px=%.3f py=%.3f ref=%sx%s',
-            tostring(S.cams_n), tostring(S.active_cam_src),
+        local mx = tonumber(mp.x) or x
+        local my = tonumber(mp.y) or y
+        local mz = tonumber(mp.z) or z
+        local _, feet_ry = M.project_pos(cam, sr2, mx, my, mz)
+        local _, head_ry = M.project_pos(cam, sr2, mx, my, mz + 1.8)
+        log(string.format('proj_diag: cams=%s src=%s cam_cache=%s y_flipped=%s feet_raw_y=%s head_raw_y=%s cam=(%.1f,%.1f,%.1f) me=(%.1f,%.1f,%.1f) raw=(%.1f,%.1f) depth=%s px=%.3f py=%.3f ref=%sx%s',
+            tostring(S.cams_n), tostring(S.active_cam_src), tostring(S.cam_cache_mode), tostring(y_flipped),
+            feet_ry and string.format('%.1f', feet_ry) or 'nil',
+            head_ry and string.format('%.1f', head_ry) or 'nil',
             tonumber(ac and ac.x) or 0, tonumber(ac and ac.y) or 0, tonumber(ac and ac.z) or 0,
             tonumber(mp.x) or 0, tonumber(mp.y) or 0, tonumber(mp.z) or 0,
             sx, sy, depth and string.format('%.2f', depth) or 'nil',
-            px, py, tostring(M3.sw), tostring(M3.sh)), true)
+            px, py, tostring(M3.sw), tostring(sh)), true)
     end
-    return sx * px, sy * py, depth
+    return sx * px, y_flipped and (sh - sy * py) or (sy * py), depth
 end
 
 project_player = function(p)
