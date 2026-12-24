@@ -125,6 +125,8 @@ local CFG = {
     hitmarker = true,
     hitmarker_anchor = 'fixed', -- 'fixed' (screen center) | 'reticle' (follow dynamic crosshair)
     pulse_3d_strength = 3.8,
+    pulse_3d_rings = true,
+    holo_pillars = true,
     warn_badge = true,
     stim_blue_dur = 4.0,
     landmarks = true,
@@ -2832,6 +2834,8 @@ local OPT = {
         pulse_scan = 'division_hud.pulse_scan',
         pulse_3d = 'division_hud.pulse_3d',
         pulse_3d_strength = 'division_hud.pulse_3d_strength',
+        pulse_3d_rings = 'division_hud.pulse_3d_rings',
+        holo_pillars = 'division_hud.holo_pillars',
         pulse_test = 'division_hud.pulse_test',
         pulse_alpha = 'division_hud.pulse_alpha',
         throw_arc = 'division_hud.throw_arc',
@@ -3107,6 +3111,12 @@ local function register_settings()
     reg('pulse_3d_strength', { type='slider', min=1.0, max=6.0, step=0.2, default=3.8, mod=MOD, mod_id=MID,
         label=EN_MENU and '3D Scan Wave Intensity' or '3D 扫描波强度',
         description=EN_MENU and 'Adjust brightness of the world-space 3D scan wave (default 3.8 for bright daylight visibility).' or '调节 3D 贴地/贴墙扫描波亮度（默认 3.8，兼顾白天室外清晰度）。' })
+    reg('pulse_3d_rings', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and '3D Enemy Lock Rings' or '3D 敌方脚环',
+        description=EN_MENU and 'Project tier-colored 3D ground rings (mode 0.01) under up to 8 scanned enemies using scan_root.' or '复用 scan_root 隐藏模式 0.01，在最多 8 个被扫敌人脚下投射红/紫/金 3D 贴地锁定环。' })
+    reg('holo_pillars', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and '3D Holo Beacons' or '3D 全息光柱',
+        description=EN_MENU and 'Project subtle amber/cool-white 3D vertical pillars (mode -20) on jammers, extraction, and marks.' or '复用 scan_root 隐藏模式 -20，在干扰塔中心、撤离点与标点打出克制琥珀/冷白 3D 全息光柱。' })
     reg('pulse_test', { type='choice', choices=EN_MENU and {'Idle','Trigger Now'} or {'待命','立即扫描一次'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Manual Pulse Test' or '手动触发脉冲测试',
         description=EN_MENU and 'Switch to Trigger Now to fire a pulse scan wave immediately in mission (auto-resets to Idle).' or '切到「立即扫描一次」可在任务内立刻发射一次 3D/2D 脉冲波（自动归位待命）。' })
@@ -3423,7 +3433,7 @@ local function register_settings()
     end
     for _,key in ipairs({'ui_lang','immersive','edge_strength','voice_mode','voice_volume','cue_volume',
         'manny_easter','manny_chatter','radio_ext','easter_banter','easter_freq',
-        'jammer_alert','comms_subtitles','hitmarker','warn_badge','pulse_scan','pulse_3d','pulse_alpha','throw_arc',
+        'jammer_alert','comms_subtitles','hitmarker','warn_badge','pulse_scan','pulse_3d','pulse_3d_rings','holo_pillars','pulse_alpha','throw_arc',
         'signal_loss','landmarks','landmark_range','reduce_motion','double_time','anchor_assist'}) do bind_terminal(key) end
     watch('latency_pos', function(v)
         if CFG.latency then CFG.latency.pos = latency_pos_choice(v, CFG.latency.pos or 'safe') end
@@ -7148,7 +7158,8 @@ local function draw()
     ST.project_fn = M3.project_fn
     ST.avatar_unit = S.player and S.player.unit or nil
     ST.world = S.hud_world
-    ST.me_pos = S.player and S.player.position or nil
+    ST.me_pos = S.player and S.player.position or S.aim_cam or nil
+    ST.jammers = Places and Places.cache and Places.cache.jammers or nil
     ST.ui_open = S.ui_open and true or false
     if not M3.scan3d_log then M3.scan3d_log = function(msg) log(msg, true) end end
     ST.ammo_fed  = S.ammo_fed

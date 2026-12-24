@@ -23,18 +23,35 @@ do
     S3.BOX = 6.0            -- camera-centered bounding box half-extent
     S3.COLOUR = { 232, 108, 42 } -- TD2 tactical amber-orange (R, G, B)
     S3.RETRY_SEC = 2.0      -- backoff after creation failure
+    S3.MAX_FX_QUADS = 16    -- 0-extra-byte hidden modes: up to 8 rings (0.01) + 8 pillars (-20)
+    S3.MODE_RING = 0.01
+    S3.MODE_PILLAR = -20
+
+    local RING_RED    = { 208, 69, 62 }
+    local RING_PURPLE = { 155, 107, 232 }
+    local RING_GOLD   = { 229, 184, 66 }
+    local PILLAR_AMB  = { 232, 128, 52 }
+    local PILLAR_WHT  = { 220, 228, 236 }
 
     -- Fullscreen/world quad vertices (2 triangles, 6 vertices, 10 floats each)
     local CORNERS = { -1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1 }
 
     local st = {
         v = {},
+        fx_v = {},
+        fx_quads = {},
+        fx_count = 0,
         world = nil,
         host = nil,
         decl = nil,
         vb = nil,
         ib = nil,
         mesh = nil,
+        fx_vb = nil,
+        fx_ib = nil,
+        fx_mesh = nil,
+        fx_shown = false,
+        fx_failed = false,
         shown = false,
         failed_at = nil,
         failed_world = nil,
@@ -109,16 +126,139 @@ do
         return st.v
     end
 
+    function S3.fx_quads()
+        return st.fx_quads, st.fx_count
+    end
+
+    local function fill_fx_buffer(quads, count, now)
+        local fv = st.fx_v
+        local phase = (tonumber(now) or 0) % 600
+        for qi = 0, S3.MAX_FX_QUADS - 1 do
+            local q = (qi < count) and quads[qi + 1] or nil
+            local h = q and pack_rgb(q.col) or 0
+            local qx = q and q.x or 0
+            local qy = q and q.y or 0
+            local qz = q and q.z or 0
+            local qw = q and q.width or 0
+            local qm = q and q.mode or -35
+            local qs = q and q.strength or 0
+            local qt = q and (q.phase or phase) or 0
+            for i = 0, 5 do
+                local j = (qi * 6 + i) * 10
+                fv[j + 1]  = CORNERS[i * 2 + 1]
+                fv[j + 2]  = CORNERS[i * 2 + 2]
+                fv[j + 3]  = h
+                fv[j + 4]  = qw
+                fv[j + 5]  = qx
+                fv[j + 6]  = qy
+                fv[j + 7]  = qz
+                fv[j + 8]  = qm
+                fv[j + 9]  = qs
+                fv[j + 10] = qt
+            end
+        end
+        return fv
+    end
+
+    function S3.build_fx_quads(state, now)
+        local q = st.fx_quads
+        local n = 0
+        local op = max(0, min(1, tonumber(CFG.pulse_alpha) or 1.0))
+        if op <= 0.01 then st.fx_count = 0; return q, 0 end
+        local p_state = M3.pulse and M3.pulse.state and M3.pulse.state()
+
+        -- (1) Mode 0.01: 3D ground-clamped lock rings under up to 8 scanned enemies
+        if CFG.pulse_3d_rings ~= false then
+            local list = (type(state.pulse_entities) == 'table' and state.pulse_entities)
+                or (p_state and p_state.entities)
+            if type(list) == 'table' then
+                local r_cnt = 0
+                for i = 1, #list do
+                    if r_cnt >= 8 or n >= S3.MAX_FX_QUADS then break end
+                    local e = list[i]
+                    if type(e) == 'table' and tonumber(e.x) and tonumber(e.y)
+                        and (not e.t or (now - e.t) < 2.6) then
+                        local tier = (M3.pulse and M3.pulse.enemy_tier and M3.pulse.enemy_tier(e)) or 1
+                        local col = (tier >= 4 and RING_GOLD) or (tier == 3 and RING_PURPLE) or RING_RED
+                        local fade = e.t and max(0, min(1, 1 - (now - e.t) / 2.6)) or 1
+                        n = n + 1; r_cnt = r_cnt + 1
+                        local dst = q[n]; if not dst then dst = {}; q[n] = dst end
+                        dst.x, dst.y, dst.z = tonumber(e.x), tonumber(e.y), tonumber(e.z) or 0
+                        dst.mode = S3.MODE_RING
+                        dst.col = col
+                        dst.width = tier >= 4 and 1.65 or 1.15
+                        dst.strength = 1.55 * fade * op
+                        dst.phase = (now % 600)
+                    end
+                end
+            end
+        end
+
+        -- (2) Mode -20: 3D vertical holo pillars (Jammer center, Extraction, Q-marks)
+        if CFG.holo_pillars ~= false then
+            local function push_pillar(px, py, pz, col, w)
+                if n >= S3.MAX_FX_QUADS then return end
+                px, py = tonumber(px), tonumber(py)
+                if not (px and py) then return end
+                n = n + 1
+                local dst = q[n]; if not dst then dst = {}; q[n] = dst end
+                dst.x, dst.y, dst.z = px, py, tonumber(pz) or 0
+                dst.mode = S3.MODE_PILLAR
+                dst.col = col
+                dst.width = w or 0.36
+                dst.strength = 1.35 * op
+                dst.phase = (now % 600)
+            end
+            local jammers = state.jammers or (Places and Places.cache and Places.cache.jammers)
+            if type(jammers) == 'table' then
+                for i = 1, min(#jammers, 3) do
+                    local j = jammers[i]
+                    if type(j) == 'table' then push_pillar(j.x, j.y, j.z, PILLAR_AMB, 0.42) end
+                end
+            end
+            local near = state.nearest_places
+            if type(near) == 'table' then
+                for i = 1, min(#near, 3) do
+                    local p = near[i]
+                    if type(p) == 'table' and (p.kind == 75 or p.kind == 45 or p.kind == 46) then
+                        push_pillar(p.x, p.y, p.z, p.kind == 75 and PILLAR_WHT or PILLAR_AMB, 0.34)
+                    end
+                end
+            end
+            local marks = state.holo_marks or (p_state and p_state.marks)
+            if type(marks) == 'table' then
+                for i = 1, min(#marks, 3) do
+                    local m = marks[i]
+                    if type(m) == 'table' and type(m.position) == 'table' then
+                        push_pillar(m.position.x, m.position.y, m.position.z, PILLAR_WHT, 0.28)
+                    end
+                end
+            end
+        end
+        for i = #q, n + 1, -1 do q[i] = nil end
+        st.fx_count = n
+        return q, n
+    end
+
     function S3.drop(world_alive, sr)
         sr = sr or rawget(_G, 'stingray') or rawget(_G, 's3d')
         local PM = sr and sr.ProceduralMesh
         local RB = sr and sr.RenderBuffer
         local W = sr and sr.World
+        if st.fx_mesh and world_alive and PM and type(PM.destroy) == 'function' then
+            pcall(PM.destroy, st.fx_mesh)
+        end
         if st.mesh and world_alive and PM and type(PM.destroy) == 'function' then
             pcall(PM.destroy, st.mesh)
         end
         if st.host and world_alive and st.world and W and type(W.destroy_unit) == 'function' and unit_alive(sr, st.host) then
             pcall(W.destroy_unit, st.world, st.host)
+        end
+        if st.fx_ib and RB and type(RB.destroy_buffer) == 'function' then
+            pcall(RB.destroy_buffer, st.fx_ib)
+        end
+        if st.fx_vb and RB and type(RB.destroy_buffer) == 'function' then
+            pcall(RB.destroy_buffer, st.fx_vb)
         end
         if st.ib and RB and type(RB.destroy_buffer) == 'function' then
             pcall(RB.destroy_buffer, st.ib)
@@ -130,6 +270,7 @@ do
             pcall(RB.destroy_description, st.decl)
         end
         st.world, st.host, st.decl, st.vb, st.ib, st.mesh = nil, nil, nil, nil, nil, nil
+        st.fx_vb, st.fx_ib, st.fx_mesh, st.fx_shown, st.fx_failed = nil, nil, nil, false, false
         st.shown, st.active, st.last_radius = false, false, -1
     end
 
@@ -240,6 +381,33 @@ do
         if PM.set_materials(mesh, { S3.MATERIAL }) == false then error('scan3d: scan_root material rejected') end
         PM.set_visibility(mesh, PM.MO_VIEWPORT_CONTEXT, false)
         st.shown = false
+
+        -- Optional secondary FX mesh sharing exact same material & vertex decl (0 extra archive bytes).
+        local ok_fx = pcall(function()
+            fill_fx_buffer(st.fx_quads, 0, 0)
+            local fvb = RB.create_buffer(RB.RB_VALIDITY_UPDATABLE, RB.RB_VERTEX_BUFFER_VIEW, 40, st.fx_v)
+            local fidx = {}
+            for i = 0, S3.MAX_FX_QUADS * 6 - 1 do fidx[i + 1] = i end
+            local fib = RB.create_buffer(RB.RB_VALIDITY_STATIC, RB.RB_INDEX_BUFFER_VIEW, 4, fidx)
+            local fmesh = PM.create(host, 'rp_root', 'divihud_scan3d_fx', PM.MO_VIEWPORT_VISIBLE_FLAG)
+            if not (fvb and fib and fmesh) then error('fx mesh unavailable') end
+            PM.set_batch_info(fmesh, { {
+                primitive_type = PM.MO_TRIANGLE_LIST,
+                material_index = 0,
+                vertex_offset = 0,
+                primitives = S3.MAX_FX_QUADS * 2,
+                index_offset = 0,
+                vertices = 0,
+                instances = 1,
+            } })
+            PM.add_resource(fmesh, decl)
+            PM.add_resource(fmesh, fvb)
+            PM.add_resource(fmesh, fib)
+            PM.set_materials(fmesh, { S3.MATERIAL })
+            PM.set_visibility(fmesh, PM.MO_VIEWPORT_CONTEXT, false)
+            st.fx_vb, st.fx_ib, st.fx_mesh, st.fx_shown = fvb, fib, fmesh, false
+        end)
+        if not ok_fx then st.fx_failed = true end
         return true
     end
 
@@ -313,6 +481,8 @@ do
             end
         end
 
+        local fx_q, fx_n = S3.build_fx_quads(state, now)
+
         if radius <= 0 then
             st.active = false
             if st.shown or st.last_radius > 0 then
@@ -323,7 +493,13 @@ do
                 st.last_radius = -1
                 hide(sr)
             end
-            return false
+            if fx_n == 0 or not st.fx_mesh or st.fx_failed or not has_native_api(sr) or not world then
+                if st.fx_shown and st.fx_mesh and sr and sr.ProceduralMesh then
+                    pcall(sr.ProceduralMesh.set_visibility, st.fx_mesh, sr.ProceduralMesh.MO_VIEWPORT_CONTEXT, false)
+                    st.fx_shown = false
+                end
+                return false
+            end
         end
 
         if not has_native_api(sr) or not world then
@@ -391,32 +567,43 @@ do
         fill_quad(ctr[1], ctr[2], ctr[3], radius, st.colour or S3.COLOUR, S3.WIDTH, strength, S3.REACH)
 
         local RB, PM, V3 = sr.RenderBuffer, sr.ProceduralMesh, sr.Vector3
-        local okv, resv = pcall(RB.update_buffer, st.vb, RB.RB_FLOAT_COMPONENT, st.v)
-        if not okv or resv == false then
-            st.active = false
-            hide(sr)
-            return false
-        end
-
         local b = S3.BOX
-        local okb, resb = pcall(PM.set_bounding_box, st.mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
-        if not okb or resb == false then
-            st.active = false
-            hide(sr)
-            return false
-        end
+        local did_any = false
 
-        if not st.shown then
-            local oks, ress = pcall(PM.set_visibility, st.mesh, PM.MO_VIEWPORT_CONTEXT, true)
-            if not oks or ress == false then
-                st.active = false
-                return false
+        if radius > 0 then
+            local okv, resv = pcall(RB.update_buffer, st.vb, RB.RB_FLOAT_COMPONENT, st.v)
+            if okv and resv ~= false then
+                local okb, resb = pcall(PM.set_bounding_box, st.mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
+                if okb and resb ~= false then
+                    if not st.shown then
+                        local oks, ress = pcall(PM.set_visibility, st.mesh, PM.MO_VIEWPORT_CONTEXT, true)
+                        if oks and ress ~= false then st.shown = true end
+                    end
+                    st.active = st.shown
+                    st.last_radius = radius
+                    did_any = st.shown
+                end
             end
-            st.shown = true
         end
 
-        st.active = true
-        st.last_radius = radius
-        return true
+        -- Update 0-extra-byte secondary FX mesh (mode 0.01 ground rings + mode -20 vertical pillars)
+        if st.fx_mesh and not st.fx_failed then
+            if fx_n > 0 then
+                fill_fx_buffer(fx_q, fx_n, now)
+                local okfv = pcall(RB.update_buffer, st.fx_vb, RB.RB_FLOAT_COMPONENT, st.fx_v)
+                local okfb = okfv and pcall(PM.set_bounding_box, st.fx_mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
+                if okfb then
+                    if not st.fx_shown then
+                        local okfs = pcall(PM.set_visibility, st.fx_mesh, PM.MO_VIEWPORT_CONTEXT, true)
+                        if okfs then st.fx_shown = true end
+                    end
+                    did_any = did_any or st.fx_shown
+                end
+            elseif st.fx_shown then
+                pcall(PM.set_visibility, st.fx_mesh, PM.MO_VIEWPORT_CONTEXT, false)
+                st.fx_shown = false
+            end
+        end
+        return did_any
     end
 end
