@@ -728,7 +728,28 @@ do
         return table.concat(keys)
     end
 
+    -- 2.8.2: One-shot lightweight diagnostic hook for unmapped stratagems (e.g. Shield Breaker live dump).
+    local UNKNOWN_LOGGED = {}
+    local function report_unknown(item, desc, raw_code, raw_name, type_id)
+        if not StratagemIcons.on_unknown then return end
+        local key = tostring(raw_code or '') .. '|' .. tostring(raw_name or '') .. '|' .. tostring(type_id or '')
+        if key == '||' or UNKNOWN_LOGGED[key] then return end
+        UNKNOWN_LOGGED[key] = true
+        pcall(StratagemIcons.on_unknown, {
+            code = raw_code,
+            name = item.name,
+            internal_name = desc and desc.name or item.internal_name,
+            type = type_id,
+            id = item.id,
+        })
+    end
+
+    function StratagemIcons.reset_unknown_log()
+        UNKNOWN_LOGGED = {}
+    end
+
     function StratagemIcons.resolve(item, catalog)
+        if type(item) ~= 'table' then return nil, nil end
         local type_id = tonumber(item.type)
         local desc = catalog and type_id and catalog[type_id]
         local name = normalized_name(item.name)
@@ -738,15 +759,20 @@ do
         if desc and item.id ~= nil and desc.id ~= nil and tostring(item.id) ~= tostring(desc.id) then
             desc, catalog_name = nil, nil
         end
-        local slug = SG_CODE[code_key(desc and desc.code or item.code)]
+        local raw_code = code_key(desc and desc.code or item.code)
+        local slug = SG_CODE[raw_code]
         if slug then return SG_ASSET[slug], KIND[slug] end
         name = name or catalog_name
         if name then
             slug = SG_NAME_ICON[name] or (SG_ASSET[name] and name)
             if slug then return SG_ASSET[slug], KIND[slug] end
             -- Unknown named rows on a newer build must not show a different old icon.
-            return LEGACY_ICON[LEGACY_NAME[name]], nil
+            local res = LEGACY_ICON[LEGACY_NAME[name]]
+            if not res then report_unknown(item, desc, raw_code, name, type_id) end
+            return res, nil
         end
-        return LEGACY_ICON[type_id], LEGACY_KIND[type_id]
+        local res = LEGACY_ICON[type_id]
+        if not res then report_unknown(item, desc, raw_code, nil, type_id) end
+        return res, LEGACY_KIND[type_id]
     end
 end

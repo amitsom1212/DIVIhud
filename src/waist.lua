@@ -107,47 +107,37 @@ do
         rect(x, y, max(1, w), h, color, w > 0 and alpha or 0)
     end
 
-    -- 2.8.1: High-contrast intermittent scan band across solid white backpack bar
-    -- Dark etched trough band + crisp pale-cyan leading edge (period ~3.8s, sweep ~0.55s).
+    -- 2.8.2: Ultra-smooth feathered glass sheen across continuous white backpack rail (zero hard-edged grey brick).
     local function pack_shimmer(x, y, w, h, start_at, now, recharging, fill_w)
         local active_w = fill_w or 0
-        if CFG.reduce_motion or active_w < 12 then
-            rect(x, y, 1, h, DARK, 0)
-            rect(x, y, 1, h, TD2_WHITE, 0)
+        if CFG.reduce_motion or active_w < 14 then
+            Materials.paint('td2_pack_sheen', x, y, 1, h, TD2_WHITE, 0)
             return
         end
         local age, dur
-        if start_at and now >= start_at and (now - start_at) < 0.55 then
-            age, dur = now - start_at, 0.55
+        if start_at and now >= start_at and (now - start_at) < 0.72 then
+            age, dur = now - start_at, 0.72
         elseif recharging then
-            age, dur = now % 1.80, 0.55
+            age, dur = now % 2.10, 0.72
         else
-            age, dur = now % 3.80, 0.55
+            age, dur = now % 4.20, 0.72
         end
         if age >= dur then
-            rect(x, y, 1, h, DARK, 0)
-            rect(x, y, 1, h, TD2_WHITE, 0)
+            Materials.paint('td2_pack_sheen', x, y, 1, h, TD2_WHITE, 0)
             return
         end
         local k = age / dur
         local ease_k = k < 0.5 and (2 * k * k) or (1 - (-2 * k + 2) ^ 2 / 2)
-        local band_w = clamp(w * 0.16, 18 * M3.s, 42 * M3.s)
-        local blade_w = max(2, 3.2 * M3.s)
+        local band_w = clamp(w * 0.28, 36 * M3.s, 84 * M3.s)
         local sx = x + (active_w + band_w) * ease_k - band_w
-        local env = 1 - abs(k * 2 - 1) ^ 1.8
+        local env = 1 - abs(k * 2 - 1) ^ 1.7
         local lx = max(x, sx)
         local rx = min(x + active_w, sx + band_w)
         if rx > lx then
-            rect(lx, y, max(1, rx - lx), h, { 26, 36, 44 }, floor(185 * env))
+            Materials.paint('td2_pack_sheen', lx, y - 0.5 * M3.s, max(1, rx - lx), h + M3.s,
+                { 226, 244, 255 }, floor(225 * env))
         else
-            rect(x, y, 1, h, DARK, 0)
-        end
-        local blx = max(x, sx + band_w - blade_w)
-        local brx = min(x + active_w, sx + band_w + 1)
-        if brx > blx then
-            rect(blx, y, max(1, brx - blx), h, { 200, 246, 255 }, floor(225 * env))
-        else
-            rect(x, y, 1, h, TD2_WHITE, 0)
+            Materials.paint('td2_pack_sheen', x, y, 1, h, TD2_WHITE, 0)
         end
     end
 
@@ -166,12 +156,14 @@ do
         end
     end
 
-    local function motion(state, now)
-        if CFG.reduce_motion then return 0, 0, 0, 0 end
+    local function motion(state, now, base_x, base_y)
+        local fmode = CFG.follow_mode or 'world'
+        if CFG.reduce_motion or fmode == 'locked' then return 0, 0, 0, 0 end
         local m = M3.waist_motion
         if not m or m.avatar ~= state.avatar or now < m.time or now - m.time > 0.35 then
             m = { time = now, avatar = state.avatar, x = 0, y = 0, recoil = 0,
                 aim = 0, px_off = 0, py_off = 0,
+                wx_a = 0, wy_a = 0, sx_a = 0, sy_a = 0,
                 sample_x = 0, sample_y = 0, sample_at = -math.huge }
             M3.waist_motion = m
         end
@@ -185,16 +177,16 @@ do
         if dt > 0 then
             if fx and fy and fz and m.fx then
                 -- Livelier turning & pitch inertia (time-independent damping)
-                tx = clamp((m.fx * fy - m.fy * fx) / dt * 8.5, -18, 18)
-                ty = clamp((fz - m.fz) / dt * -9.5, -12, 12)
+                tx = clamp((m.fx * fy - m.fy * fx) / dt * 11.5, -24, 24)
+                ty = clamp((fz - m.fz) / dt * -12.0, -16, 16)
             end
             if px and py and pz and m.px then
                 local dx, dy = (px - m.px) / dt, (py - m.py) / dt
                 local speed = math.sqrt(dx * dx + dy * dy)
                 if speed < 18 then
-                    if fx and fy then tx = tx + clamp((fx * dy - fy * dx) * -2.2, -12, 12) end
-                    ty = ty + clamp((m.pz - pz) / dt * 2.2, -8, 8)
-                    ty = ty + math.sin(now * 11.5) * min(speed * 0.55, 4.2)
+                    if fx and fy then tx = tx + clamp((fx * dy - fy * dx) * -2.8, -16, 16) end
+                    ty = ty + clamp((m.pz - pz) / dt * 2.8, -10, 10)
+                    ty = ty + math.sin(now * 11.5) * min(speed * 0.65, 5.0)
                 end
             end
         end
@@ -209,14 +201,14 @@ do
         if amount and m.amount and state.weapon and m.weapon == state.weapon and mode == m.mode then
             local shot = mode == 'heat' and amount > m.amount + 0.012
                 or mode ~= 'heat' and amount < m.amount
-            if shot then m.recoil = min(7.5, m.recoil + 3.4) end
+            if shot then m.recoil = min(8.5, m.recoil + 4.0) end
         end
         m.weapon, m.mode, m.amount = state.weapon, mode, amount
         if state.body_x and state.body_y then
             local bx, by = state.body_x * M3.px, state.body_y * M3.py
             m.bx, m.by = m.bx or bx, m.by or by
-            tx = tx + clamp((bx - m.bx) * 0.26, -20, 20)
-            ty = ty + clamp((by - m.by) * 0.18, -14, 14)
+            tx = tx + clamp((bx - m.bx) * 0.30, -24, 24)
+            ty = ty + clamp((by - m.by) * 0.22, -16, 16)
             local k = 1 - exp(-dt * 3.2)
             m.bx, m.by = m.bx + (bx - m.bx) * k, m.by + (by - m.by) * k
         else
@@ -226,17 +218,39 @@ do
         local aim_target = state.aiming and 1 or 0
         local aim_k = 1 - exp(-dt / 0.12)
         m.aim = m.aim + (aim_target - m.aim) * aim_k
-        tx = tx - m.aim * 10
-        ty = ty + m.aim * 4
+        tx = tx - m.aim * 12
+        ty = ty + m.aim * 5
 
-        local weight = 1 - exp(-dt / 0.065)
-        m.x = m.x + (clamp(tx, -22, 22) - m.x) * weight
-        m.y = m.y + (clamp(ty - m.recoil, -14, 14) - m.y) * weight
+        -- World-anchor bone follow (backpack / spine3 / spine2) with steady anti-jitter damping.
+        local world_dx, world_dy = 0, 0
+        if fmode == 'world' and base_x and base_y then
+            local wax, way = number(state.world_anchor_x), number(state.world_anchor_y)
+            if wax and way then
+                local raw_dx = clamp(wax * M3.px - base_x, -110 * M3.s, 110 * M3.s)
+                local raw_dy = clamp(way * M3.py - base_y, -78 * M3.s, 78 * M3.s)
+                local steady_k = 1 - exp(-dt / 0.30)
+                m.sx_a = m.sx_a + (raw_dx - m.sx_a) * steady_k
+                m.sy_a = m.sy_a + (raw_dy - m.sy_a) * steady_k
+                local follow_k = 1 - exp(-dt / 0.055)
+                m.wx_a = m.wx_a + (m.sx_a - m.wx_a) * follow_k
+                m.wy_a = m.wy_a + (m.sy_a - m.wy_a) * follow_k
+                world_dx, world_dy = m.wx_a * (1 - m.aim * 0.45), m.wy_a * (1 - m.aim * 0.45)
+            else
+                local decay_k = 1 - exp(-dt / 0.18)
+                m.wx_a, m.wy_a = m.wx_a * (1 - decay_k), m.wy_a * (1 - decay_k)
+                m.sx_a, m.sy_a = m.sx_a * (1 - decay_k), m.sy_a * (1 - decay_k)
+                world_dx, world_dy = m.wx_a, m.wy_a
+            end
+        end
 
-        -- Restrained 1-3px foreground vs backplate holographic micro-parallax
-        local par_k = 1 - exp(-dt / 0.09)
-        m.px_off = m.px_off + (clamp(m.x * 0.13, -3.0, 3.0) - m.px_off) * par_k
-        m.py_off = m.py_off + (clamp(m.y * 0.13, -2.5, 2.5) - m.py_off) * par_k
+        local weight = 1 - exp(-dt / 0.060)
+        m.x = m.x + (clamp(tx, -30, 30) - m.x) * weight
+        m.y = m.y + (clamp(ty - m.recoil, -20, 20) - m.y) * weight
+
+        -- Clear 2-4px foreground vs backplate holographic micro-parallax
+        local par_k = 1 - exp(-dt / 0.085)
+        m.px_off = m.px_off + (clamp((m.x + world_dx * 0.12) * 0.14, -4.0, 4.0) - m.px_off) * par_k
+        m.py_off = m.py_off + (clamp((m.y + world_dy * 0.12) * 0.14, -3.0, 3.0) - m.py_off) * par_k
 
         local F = CFG.follow
         local dx, dy = 0, 0
@@ -252,8 +266,8 @@ do
         end
         local strength = CFG.waist_motion and clamp(number(CFG.waist_strength) or 1.0, 0, 1.8) or 0
         if strength ~= m.strength or now - m.sample_at >= 1 / 60 then
-            m.sample_x = round(dx + m.x * strength * M3.s)
-            m.sample_y = round(dy + m.y * strength * M3.s)
+            m.sample_x = round(dx + (world_dx + m.x * M3.s) * strength)
+            m.sample_y = round(dy + (world_dy + m.y * M3.s) * strength)
             m.sample_at, m.strength = now, strength
         end
         return m.sample_x, m.sample_y, round(m.px_off * strength * M3.s), round(m.py_off * strength * M3.s)
@@ -291,9 +305,11 @@ do
         local strat_block_h = has_strat and (5 * s + rows * slot_h + (rows - 1) * 4 * s) or 0
         local panel_h = top_stack_h + body_h + strat_block_h
 
-        local wx, wy, par_x, par_y = motion(state, number(state.now) or 0)
-        local x = M3.sw * (0.5 + (CFG.layout.cluster_fx or 0.076)) + (CFG.hud_off_x or 0) + wx
-        local y = M3.sh * 0.5 + 14 * s + (CFG.hud_off_y or 0) + wy
+        local base_x = M3.sw * (0.5 + (CFG.layout.cluster_fx or 0.076)) + (CFG.hud_off_x or 0)
+        local base_y = M3.sh * 0.5 + 14 * s + (CFG.hud_off_y or 0)
+        local wx, wy, par_x, par_y = motion(state, number(state.now) or 0, base_x, base_y)
+        local x = base_x + wx
+        local y = base_y + wy
         x = clamp(x, 5, max(5, M3.sw - total_w - 5))
         y = clamp(y, (has_mode and 38 * s or 5), max(40 * s, M3.sh - panel_h - 16 * s))
 
@@ -363,7 +379,7 @@ do
             bar_color = tint(bar_color, band > 0 and TD2_WHITE or TD2_BREAK_RED, 0.65)
         end
 
-        -- 1. Layer 1: Continuous solid white TD2 backpack rail (NO segments; fixed 4-rect count + visible scan sweep)
+        -- 1. Layer 1: Slender continuous white TD2 backpack rail with 1px end-caps (|----   |) + feathered sheen
         if g.pack then
             local pb = type(state.pack_bar) == 'table' and state.pack_bar or nil
             local bp = state.backpack
@@ -378,12 +394,18 @@ do
                 p_low = pf <= 0.31
                 p_chg = false
             end
-            local p_h = 5.0 * s
+            local p_h = 3.2 * s
+            local p_y = g.pack_y + 0.9 * s
             local fill_w = g.bar_w * pf
             local p_col = p_low and TD2_BREAK_RED or TD2_WHITE
-            rect(g.bar_x - s, g.pack_y - 0.5 * s, g.bar_w + 2 * s, p_h + s, DARK, 178)
-            rect(g.bar_x, g.pack_y, max(1, fill_w), p_h, p_col, fill_w > 0 and 248 or 0)
-            pack_shimmer(g.bar_x, g.pack_y, g.bar_w, p_h, fx and fx.flash_pack, now, p_chg, fill_w)
+            local cap_w = max(1, s)
+            local cap_h = p_h + 3.4 * s
+            local cap_y = p_y - 1.7 * s
+            rect(g.bar_x, p_y, g.bar_w, p_h, DARK, 108)
+            rect(g.bar_x, p_y, max(1, fill_w), p_h, p_col, fill_w > 0 and 245 or 0)
+            rect(g.bar_x - cap_w, cap_y, cap_w, cap_h, p_col, 215)
+            rect(g.bar_x + g.bar_w, cap_y, cap_w, cap_h, p_col, 215)
+            pack_shimmer(g.bar_x, p_y, g.bar_w, p_h, fx and fx.flash_pack, now, p_chg, fill_w)
         end
 
         -- 2. Layer 2: Restrained 5|5|5 rectangular 15-segment TD2 health bar (= 150 HP, 10 HP each)

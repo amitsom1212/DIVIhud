@@ -131,7 +131,8 @@ local CFG = {
     double_time = false,
     anchor_assist = false,
     waist_motion = true,
-    waist_strength = 0.65,
+    waist_strength = 1.0,
+    follow_mode = 'world',  -- 'world' | 'screen' | 'locked'
     m3_layer    = 99,   -- 画布层级：0-99，越大越靠上。官方 HUD 在 50 之上，必须拉到顶才能盖住队友血条
     -- [0.15.27] 血条 / 战备监控 上下互换。false = 默认（血条在上、战备在下）；true = 战备在上、血条在下。
     -- 只影响主 HUD 右侧的排布，G·V 与补给行位置不动。设置页「血条/战备互换位置」开关。
@@ -913,6 +914,16 @@ local function frame_l(x, y, w, h, c, a)
 end
 
 -- @stratagem_icons
+-- 2.8.2: Log each unknown stratagem icon once for easy live identification (e.g. Shield Breaker).
+if type(StratagemIcons) == 'table' then
+    StratagemIcons.on_unknown = function(info)
+        if type(info) ~= 'table' then return end
+        local msg = string.format('stratagem_unknown: code=%s name=%s internal=%s type=%s id=%s',
+            tostring(info.code), tostring(info.name), tostring(info.internal_name),
+            tostring(info.type), tostring(info.id))
+        if M3.log then M3.log(msg, true) end
+    end
+end
 
 -- @guard
 -- @cue
@@ -1195,13 +1206,35 @@ local function enemy_card(enemy, now, idx)
     local kill_flash = dead_t and (now - dead_t) < 0.18
 
     local s = M3.s
-    local bar_h = (heavy and 6.5 or 4.5) * s
+    local tier_n = math.max(1, math.min(5, math.floor((tonumber(enemy.size) or 0) / 1000000)))
+    if tier_n == 1 and max > 0 then
+        if max >= 2500 then tier_n = 5
+        elseif max >= 1000 then tier_n = 4
+        elseif max >= 600 then tier_n = 3
+        elseif max >= 250 then tier_n = 2 end
+    end
+    local is_elite = (tier_n == 3)
+    local is_heavy = (tier_n >= 4) or heavy
+    local bar_h = (is_heavy and 6.0 or (is_elite and 5.2 or 4.5)) * s
     local by = y + 21 * s
-    local gold = { 245, 198, 58 }
+    local gold = { 229, 184, 66 }     -- #E5B842 heavy / boss
+    local purple = { 155, 107, 232 }  -- #9B6BE8 elite / medium
+    local norm_red = { 208, 69, 62 }  -- #D0453E normal enemy
     local white = { 255, 255, 255 }
-    local red = { 208, 48, 38 }       -- #D03026: strictly marks damage-loss trail segment (NOT low HP fill!)
-    local orange = { 242, 142, 23 }
+    local pale_gold = { 246, 238, 206 }
+    local trail_col = (is_heavy or is_elite) and { 232, 74, 64 } or { 255, 202, 186 }
+    local fill_col = is_heavy and gold or (is_elite and purple or norm_red)
+    local accent_col = is_heavy and gold or (is_elite and purple or white)
     local bg = { 16, 19, 24 }
+
+    -- Narrow 6-segment weakpoint bar strictly above main HP bar (hidden when no usable zone data).
+    local z_frac = tonumber(enemy.zone_frac)
+    local has_zone = (z_frac ~= nil and z_frac == z_frac)
+    local zbar_h = has_zone and math.max(2, 2.4 * s) or 0
+    local zby = by - zbar_h - 2.5 * s
+    if has_zone then
+        z_frac = math.max(0, math.min(1, z_frac))
+    end
 
     local labels = M3.canvas
     M3.canvas = M3.canvas_target
@@ -1212,47 +1245,46 @@ local function enemy_card(enemy, now, idx)
         rect(x - 3 * s, by - 2 * s, w + 6 * s, bar_h + 4 * s, white, math.floor(alpha * 0.85 * kk))
     end
 
-    if heavy then
+    if is_heavy then
         local cx, cy = x + 6 * s, y + 8 * s
-        line(cx - 5 * s, cy + 2.5 * s, cx, cy - 2.5 * s, 1.5 * s, gold, alpha)
-        line(cx, cy - 2.5 * s, cx + 5 * s, cy + 2.5 * s, 1.5 * s, gold, alpha)
-        line(cx - 5 * s, cy + 6.5 * s, cx, cy + 1.5 * s, 1.5 * s, gold, alpha)
-        line(cx, cy + 1.5 * s, cx + 5 * s, cy + 6.5 * s, 1.5 * s, gold, alpha)
-        local segs = 10
-        local gap = 2 * s
-        local sw2 = (w - gap * (segs - 1)) / segs
-        -- 2.8.1: Remaining HP fill stays clean pure WHITE; tactical red marks ONLY the lost damage trail (shown -> trail).
-        for i = 1, segs do
-            local sx2 = x + (i - 1) * (sw2 + gap)
-            local sf = math.max(0, math.min(1, shown * segs - (i - 1)))
-            local gf = math.max(0, math.min(1, (st.trail or shown) * segs - (i - 1)))
-            local has_g = gf > sf + 0.01
-            local has_s = sf > 0
-            rect(sx2, by, math.max(1, sw2), bar_h, bg, math.floor(alpha * 0.72))
-            rect(sx2 + sw2 * sf, by, math.max(1, sw2 * (gf - sf)), bar_h, red,
-                has_g and math.floor(alpha * 0.94) or 0)
-            rect(sx2, by, math.max(1, sw2 * sf), bar_h, flash and gold or white,
-                has_s and alpha or 0)
-        end
-        rect(x, by + bar_h + 1.5 * s, w, math.max(1, 1.5 * s), gold, alpha)
-    else
-        local tr = st.trail or 0
-        local has_g = tr > shown + 0.002
-        local has_s = shown > 0
-        -- 2.8.1: Remaining HP fill stays clean tactical ORANGE; tactical red marks ONLY the lost damage trail.
-        rect(x, by, math.max(1, w), bar_h, bg, math.floor(alpha * 0.72))
-        rect(x, by, math.max(1, w * (has_g and (tr - shown) or 0)), bar_h, red,
-            has_g and math.floor(alpha * 0.94) or 0)
-        rect(x, by, math.max(1, w * shown), bar_h, flash and white or orange,
-            has_s and alpha or 0)
-        rect(x, by + bar_h + 1 * s, w, math.max(0.8, s), white, math.floor(alpha * 0.65))
+        line(cx - 5 * s, cy + 2.5 * s, cx, cy - 2.5 * s, 1.4 * s, gold, alpha)
+        line(cx, cy - 2.5 * s, cx + 5 * s, cy + 2.5 * s, 1.4 * s, gold, alpha)
+        line(cx - 5 * s, cy + 6.5 * s, cx, cy + 1.5 * s, 1.4 * s, gold, alpha)
+        line(cx, cy + 1.5 * s, cx + 5 * s, cy + 6.5 * s, 1.4 * s, gold, alpha)
+    elseif is_elite then
+        local cx, cy = x + 6 * s, y + 8.5 * s
+        line(cx - 4.2 * s, cy + 2.2 * s, cx, cy - 2.2 * s, 1.4 * s, purple, alpha)
+        line(cx, cy - 2.2 * s, cx + 4.2 * s, cy + 2.2 * s, 1.4 * s, purple, alpha)
+    end
+
+    -- 2.8.2 (Fig. 2): ALL enemy main HP bars are continuous solid unsegmented bars colored by tier.
+    local tr = st.trail or 0
+    local has_g = tr > shown + 0.002
+    local has_s = shown > 0
+    rect(x, by, math.max(1, w), bar_h, bg, math.floor(alpha * 0.74))
+    rect(x + w * shown, by, math.max(1, w * (has_g and (tr - shown) or 0)), bar_h, trail_col,
+        has_g and math.floor(alpha * 0.94) or 0)
+    rect(x, by, math.max(1, w * shown), bar_h, flash and white or fill_col,
+        has_s and alpha or 0)
+    rect(x, by + bar_h + 1 * s, w, math.max(1, (is_heavy and 1.4 or 0.9) * s), accent_col,
+        math.floor(alpha * (is_heavy and 0.95 or 0.65)))
+
+    -- Fixed 6-rect narrow weakpoint bar above main HP bar (alpha=0 when no zone data).
+    local z_segs = 6
+    local z_gap = 1.6 * s
+    local z_sw = (w - z_gap * (z_segs - 1)) / z_segs
+    for zi = 1, z_segs do
+        local zsx = x + (zi - 1) * (z_sw + z_gap)
+        local zf = has_zone and math.max(0, math.min(1, z_frac * z_segs - (zi - 1))) or 0
+        rect(zsx, zby, math.max(1, z_sw), math.max(1, zbar_h), bg, has_zone and math.floor(alpha * 0.68) or 0)
+        rect(zsx, zby, math.max(1, z_sw * zf), math.max(1, zbar_h), pale_gold, (has_zone and zf > 0) and alpha or 0)
     end
 
     M3.canvas = labels
-    local tx = heavy and (x + 15 * s) or x
+    local tx = (is_heavy or is_elite) and (x + 15 * s) or x
     local tw = w - (tx - x)
     if dead_t then
-        Waist.glyph('ELIMINATED', tx, y + 3 * s, 12 * s, red, alpha, 'left', tw)
+        Waist.glyph('ELIMINATED', tx, y + 3 * s, 12 * s, norm_red, alpha, 'left', tw)
     else
         local right_lbl = (max > 0) and (tostring(hp) .. ' ' .. tostring(pct) .. '%') or tostring(hp)
         local r_w = Waist.glyph_width(right_lbl, 11 * s)
@@ -1268,7 +1300,7 @@ local function enemy_card(enemy, now, idx)
             local name = tostring(enemy.name or 'ENEMY')
             text(name, tx, y + 2 * s, fit_size(name, 12 * s, max_nw, 12.5 * s), white, alpha)
         end
-        Waist.glyph(right_lbl, x + w, y + 4 * s, 11 * s, heavy and gold or { 222, 226, 228 }, alpha, 'right')
+        Waist.glyph(right_lbl, x + w, y + 4 * s, 11 * s, is_heavy and gold or (is_elite and purple or { 222, 226, 228 }), alpha, 'right')
     end
 end
 
@@ -1878,8 +1910,9 @@ local function hitmarker(state)
     local age = now - hm.t0
     if age < 0 or age >= dur then return end
 
-    local ax = tonumber(state.ret_x) or tonumber(state.cross_x) or (M3.sw * 0.5 / M3.px)
-    local ay = tonumber(state.ret_y) or tonumber(state.cross_y) or (M3.sh * 0.5 / M3.py)
+    -- 2.8.2: Always anchor hitmarker to fixed screen aim center (never chase dynamic muzzle ret_x/ret_y).
+    local ax = tonumber(state.cross_x) or (M3.sw * 0.5 / M3.px)
+    local ay = tonumber(state.cross_y) or (M3.sh * 0.5 / M3.py)
     local cx, cy = ax * M3.px, ay * M3.py
     local s = M3.s
     local k = age / dur
@@ -1887,44 +1920,43 @@ local function hitmarker(state)
     local alpha = math.floor(255 * (1 - k * k))
     if alpha <= 0 then return end
     local dark = { 8, 10, 14 }
-    local oa = math.floor(alpha * 0.72)
+    local oa = math.floor(alpha * 0.36) -- Minimalist hairline backing for crisp white-screen contrast
 
-    -- 4-way outer reticle flash (0.12s on hit/kill; white on headshot per v2 spec)
+    -- 4-way outer hairline reticle flash (0.12s on hit/kill/head)
     if age < 0.12 and (kind == 'hit' or kind == 'kill' or kind == 'head') then
         local fc = kind == 'kill' and { 195, 56, 72 } or (kind == 'head' and { 255, 255, 255 } or { 185, 60, 76 })
-        local fa = math.floor(235 * (1 - age / 0.12))
-        local r0, rl = 18 * s, 6 * s
+        local fa = math.floor(215 * (1 - age / 0.12))
+        local r0, rl = 16 * s, 4.8 * s
         for _, dir in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
             local ox1, oy1 = cx + dir[1] * r0, cy + dir[2] * r0
             local ox2, oy2 = cx + dir[1] * (r0 + rl), cy + dir[2] * (r0 + rl)
-            line(ox1, oy1, ox2, oy2, math.max(1.5, 2.2 * s), dark, math.floor(fa * 0.7))
-            line(ox1, oy1, ox2, oy2, math.max(1, 1.4 * s), fc, fa)
+            line(ox1, oy1, ox2, oy2, math.max(1.2, 1.8 * s), dark, math.floor(fa * 0.35))
+            line(ox1, oy1, ox2, oy2, math.max(1, 1.15 * s), fc, fa)
         end
     end
 
     if kind == 'weakspot' then
-        -- v2实测：四瓣菱形收尖黄叉 #E2BA54（1080p ~24×21px，中心留空 ~5×5px，连击续命 0.36s 内缩淡出）
+        -- 2.8.2 refined minimalist tapered diamond yellow X #E2BA54 (crisp, airy center)
         local ycol = { 226, 186, 84 }
-        local shrink = k < 0.20 and (0.94 + 0.06 * (k / 0.20)) or math.max(0.55, 1 - 0.45 * ((k - 0.20) / 0.80))
-        local r_in = 3.6 * s * shrink
-        local r_mid = 8.4 * s * shrink
-        local r_out = 13.8 * s * shrink
-        local half_w = 1.95 * s * shrink
-        local tip_w = 0.42 * s * shrink
+        local shrink = k < 0.18 and (0.95 + 0.05 * (k / 0.18)) or math.max(0.58, 1 - 0.42 * ((k - 0.18) / 0.82))
+        local r_in = 3.4 * s * shrink
+        local r_mid = 7.6 * s * shrink
+        local r_out = 12.6 * s * shrink
+        local half_w = 1.45 * s * shrink
+        local tip_w = 0.28 * s * shrink
         local d = 0.70710678
         for _, sx in ipairs({ -1, 1 }) do
             for _, sy in ipairs({ -1, 1 }) do
                 local ux, uy = sx * d, sy * d
                 local px, py = -uy, ux
-                -- Subtle dark B5 outline triangle behind each diamond petal
-                local ol_m = half_w + 0.9 * s
-                M3.triangle(cx + ux * (r_in - 0.7 * s), cy + uy * (r_in - 0.7 * s),
+                -- Whisper-thin low-alpha shadow backing
+                local ol_m = half_w + 0.45 * s
+                M3.triangle(cx + ux * (r_in - 0.35 * s), cy + uy * (r_in - 0.35 * s),
                     cx + ux * r_mid + px * ol_m, cy + uy * r_mid + py * ol_m,
-                    cx + ux * (r_out + 0.9 * s), cy + uy * (r_out + 0.9 * s), dark, oa)
-                M3.triangle(cx + ux * (r_in - 0.7 * s), cy + uy * (r_in - 0.7 * s),
+                    cx + ux * (r_out + 0.45 * s), cy + uy * (r_out + 0.45 * s), dark, oa)
+                M3.triangle(cx + ux * (r_in - 0.35 * s), cy + uy * (r_in - 0.35 * s),
                     cx + ux * r_mid - px * ol_m, cy + uy * r_mid - py * ol_m,
-                    cx + ux * (r_out + 0.9 * s), cy + uy * (r_out + 0.9 * s), dark, oa)
-                -- Crisp golden tapered diamond petal (2 triangles per petal, empty center)
+                    cx + ux * (r_out + 0.45 * s), cy + uy * (r_out + 0.45 * s), dark, oa)
                 local tx1, ty1 = cx + ux * r_in, cy + uy * r_in
                 local mx1, my1 = cx + ux * r_mid + px * half_w, cy + uy * r_mid + py * half_w
                 local mx2, my2 = cx + ux * r_mid - px * half_w, cy + uy * r_mid - py * half_w
@@ -1939,24 +1971,24 @@ local function hitmarker(state)
 
     local inner, len, th, c
     if kind == 'kill' then
-        inner = (6 + 7 * ease) * s
-        len = 13 * s
-        th = math.max(2.5, 3.6 * s)
+        inner = (5.2 + 5.5 * ease) * s
+        len = 11.2 * s
+        th = math.max(1.8, 2.5 * s)
         c = { 195, 56, 72 } -- #C33848
     elseif kind == 'head' then
-        inner = (5.5 + 4 * ease) * s
-        len = 11.5 * s
-        th = math.max(1.8, 2.5 * s)
+        inner = (4.8 + 3.4 * ease) * s
+        len = 10.2 * s
+        th = math.max(1.4, 2.0 * s)
         c = { 223, 67, 61 } -- #DF433D
     elseif kind == 'armor' then
-        inner = (5 + 3 * ease) * s
-        len = 7.5 * s
-        th = math.max(1.2, 1.9 * s)
+        inner = (4.6 + 2.5 * ease) * s
+        len = 7.0 * s
+        th = math.max(1.1, 1.5 * s)
         c = { 115, 175, 173 } -- #73AFAD
     else
-        inner = (4.5 + 2.5 * ease) * s
-        len = 8.5 * s
-        th = math.max(1.2, 1.9 * s)
+        inner = (4.2 + 2.2 * ease) * s
+        len = 7.8 * s
+        th = math.max(1.0, 1.5 * s)
         c = { 185, 60, 76 } -- #B93C4C
     end
 
@@ -1967,17 +1999,17 @@ local function hitmarker(state)
             local y1 = cy + sy * inner * d
             local x2 = cx + sx * (inner + len) * d
             local y2 = cy + sy * (inner + len) * d
-            -- B5: 1px dark backing outline prevents washout on flash/bright snow/sand
-            line(x1, y1, x2, y2, th + 2 * s, dark, oa)
+            -- Ultra-thin low-alpha shadow backing prevents washout without chunky dark borders
+            line(x1, y1, x2, y2, th + 1.0 * s, dark, oa)
             line(x1, y1, x2, y2, th, c, alpha)
         end
     end
 
     if kind == 'kill' then
-        -- 2 inner small orange horizontal ticks echoing TD2 kill X
+        -- 2 delicate inner orange ticks echoing TD2 kill X
         local ty = cy
         for _, sx in ipairs({ -1, 1 }) do
-            line(cx + sx * 4.5 * s, ty, cx + sx * 8.5 * s, ty, math.max(1, 1.4 * s), { 233, 130, 49 }, alpha)
+            line(cx + sx * 4.2 * s, ty, cx + sx * 7.6 * s, ty, math.max(1, 1.2 * s), { 233, 130, 49 }, alpha)
         end
     end
 
@@ -2085,24 +2117,31 @@ function M3.arc_draw(state, g)
     if CFG.throw_arc == false or state.settled == false or not M3.arc then return end
     local Arc = M3.arc
     local strikes = state.strikes
+    local has_strikes = (type(strikes) == 'table' and next(strikes) ~= nil)
     local arc_data = state.throw_arc
-    if not strikes and not arc_data and state.in_mission and not state.ui_open then
+    -- 2.8.2 (P0 fix): Decouple throw_arc detection from strikes table!
+    -- In Lua, `not {}` is false, so checking `not strikes` killed throw arc whenever no strike was active.
+    if not arc_data and state.in_mission and not state.ui_open then
         local sr = rawget(_G, 'stingray') or rawget(_G, 's3d')
         local av = state.avatar_unit
         if sr and av and state.position and state.forward then
             local kind = Arc.detect_throw_kind(sr, av)
+            if kind ~= M3.last_throw_kind then
+                M3.last_throw_kind = kind
+                if M3.log then M3.log('arc: throw_kind=' .. tostring(kind), true) end
+            end
             if kind then
                 local boost = Arc.armor_boost(state.armor_id, state.throw_boost)
                 local lp = Arc.launch_params(kind, state.position, state.forward, state.velocity, boost)
                 if lp then
-                    local ar = S.aim_raw
+                    local ar = state.aim_raw
                     local ah = (type(ar) == 'table' and ar.camera_hit == true) and (ar.impact or ar.camera_point) or nil
                     arc_data = Arc.sample_arc(lp.origin, lp.velocity, kind, ah, state.position.z, 110)
                 end
             end
         end
     end
-    if not strikes and not arc_data then return end
+    if not has_strikes and not arc_data then return end
 
     local s = g and g.s or M3.s or 1
     local obs = {}
@@ -2115,11 +2154,7 @@ function M3.arc_draw(state, g)
         end
     end
 
-    local proj = state.project_fn or (function(x, y, z)
-        local cam, sr2 = M.get_camera()
-        if not cam then return nil end
-        return M.project_pos(cam, sr2, x, y, z)
-    end)
+    local proj = state.project_fn or M3.project_fn or (function() return nil end)
     local ctx = {
         line = line,
         rect = rect,
@@ -2134,7 +2169,7 @@ function M3.arc_draw(state, g)
         s = s,
         lang = CFG.ui_lang or 'bi',
     }
-    if strikes then
+    if has_strikes then
         M3.guard.run('arc_strikes', Arc.draw_strikes, ctx, strikes, obs)
     end
     if arc_data then
@@ -2207,11 +2242,7 @@ function M3.hud(state)
             safe_sub('hologram', Hologram.draw, state, g)
             safe_sub('warn', Hologram.draw_warning, state, g)
             if M3.pulse and M3.pulse.draw then
-                safe_sub('pulse', M3.pulse.draw, state, g, state.project_fn or (function(x, y, z)
-                    local cam, sr2 = M.get_camera()
-                    if not cam then return nil end
-                    return M.project_pos(cam, sr2, x, y, z)
-                end))
+                safe_sub('pulse', M3.pulse.draw, state, g, state.project_fn or M3.project_fn or (function() return nil end))
             end
             if M3.arc_draw then
                 safe_sub('arc', M3.arc_draw, state, g)
@@ -2676,7 +2707,7 @@ local ENEMY_SEM_ZH = {
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.8.1', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.2', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -2774,6 +2805,7 @@ local OPT = {
         anchor_assist = 'division_hud.anchor_assist',
         waist_motion = 'division_hud.waist_motion',
         waist_strength = 'division_hud.waist_strength',
+        follow_mode = 'division_hud.follow_mode',
         offset_x = 'division_hud.offset_x',
         offset_y = 'division_hud.offset_y',
         damage  = 'division_hud.damage',
@@ -3026,7 +3058,7 @@ local function register_settings()
         description=EN_MENU and 'Show TD2 dark-red warning badge for jammer, cognitive disruptor, denied calls, and critical HP.' or '在干扰塔/认知干扰器/访问被拒/濒危时显示 TD2 暗红白叉警告角标。' })
     reg('pulse_scan', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Pulse Scan & Threat Banner' or '脉冲扫描与威胁横幅',
-        description=EN_MENU and 'Show muted dark-orange pulse wave, enemy markers (max 8), and threat count banner above the waist bar.' or '在腰挂顶栏上方显示低饱和暗橙脉冲波、敌方小角标（上限8）与威胁计数横幅。' })
+        description=EN_MENU and 'Show dual-wave amber pulse, Fig.2 4-corner enemy lock markers (max 8) with stems, and frosted crimson threat banner.' or '显示双波前暖橙脉冲扫掠、图2式 4 角方标+1px 引线敌方锁定（上限8）及磨砂绯红威胁横幅。' })
     reg('pulse_alpha', { type='slider', min=0, max=1, step=0.05, default=1.0, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Pulse Opacity' or '脉冲透明度',
         description=EN_MENU and 'Adjust opacity multiplier for pulse wave, markers, and threat banner (0 = hidden).' or '调节脉冲波、角标和威胁横幅透明度（0=隐藏）。' })
@@ -3086,10 +3118,18 @@ local function register_settings()
         choices = { 'ON', 'OFF' }, default = 1,
         description = EN_MENU and 'Gentle sway on camera turn, movement, and recoil.' or '转镜头、走动和开火时，腰侧面板轻微移动后回到原位。',
     })
+    reg('follow_mode', {
+        type = 'choice', label = EN_MENU and 'HUD Follow Mode' or 'HUD 随动模式', mod = MOD, mod_id = MID,
+        choices = EN_MENU and { 'World Anchor', 'Screen Elastic', 'Locked' } or { '世界锚点随动', '屏幕弹性随动', '静态锁定' },
+        default = 1,
+        description = EN_MENU
+            and 'World Anchor tracks player spine/backpack bone with damped parallax; falls back to Screen Elastic if unavailable.'
+            or '世界锚点随动会跟踪角色背部骨骼并做阻尼视差（无骨骼时自动回退到屏幕弹性随动）；静态锁定完全静止。',
+    })
     reg('waist_strength', {
         type = 'slider', label = EN_MENU and 'Waist Sway Strength' or '腰侧晃动幅度', mod = MOD, mod_id = MID,
-        min = 0, max = 1.5, step = 0.05, default = 0.65,
-        description = EN_MENU and 'Inertia sway multiplier (0 = locked, default 0.65).' or '0 为静止；默认 0.65。准星跟随幅度独立调节。',
+        min = 0, max = 1.5, step = 0.05, default = 1.0,
+        description = EN_MENU and 'Inertia sway & parallax multiplier (0 = locked, default 1.0).' or '0 为静止；默认 1.0。同时控制随动与前景视差幅度。',
     })
     reg('ret', {
         type = 'choice', label = EN_MENU and 'Reticle Ring' or '准星环', mod = MOD, mod_id = MID,
@@ -3158,6 +3198,12 @@ local function register_settings()
     if CFG.follow then CFG.follow.k = tonumber(fk) or CFG.follow.k end
     CFG.waist_motion = choice_on(getv('waist_motion', nil), CFG.waist_motion)
     CFG.waist_strength = tonumber(getv('waist_strength', nil)) or CFG.waist_strength
+    do
+        local fm = getv('follow_mode', nil)
+        if fm == 1 or fm == 'world' or fm == 'World Anchor' or fm == '世界锚点随动' then CFG.follow_mode = 'world'
+        elseif fm == 2 or fm == 'screen' or fm == 'Screen Elastic' or fm == '屏幕弹性随动' then CFG.follow_mode = 'screen'
+        elseif fm == 3 or fm == 'locked' or fm == 'Locked' or fm == '静态锁定' then CFG.follow_mode = 'locked' end
+    end
     if CFG.ret then CFG.ret.enabled = choice_on(getv('ret', nil), CFG.ret.enabled ~= false) end
     do
         local wm = getv('wm_card', nil)
@@ -3337,6 +3383,13 @@ local function register_settings()
     end)
     watch('waist_strength', function(v)
         CFG.waist_strength = tonumber(v) or CFG.waist_strength
+    end)
+    watch('follow_mode', function(v)
+        if v == 1 or v == 'world' or v == 'World Anchor' or v == '世界锚点随动' then CFG.follow_mode = 'world'
+        elseif v == 2 or v == 'screen' or v == 'Screen Elastic' or v == '屏幕弹性随动' then CFG.follow_mode = 'screen'
+        elseif v == 3 or v == 'locked' or v == 'Locked' or v == '静态锁定' then CFG.follow_mode = 'locked' end
+        M3.waist_motion = nil
+        log('settings: follow_mode=' .. tostring(CFG.follow_mode))
     end)
     watch('ret', function(v)
         if CFG.ret then CFG.ret.enabled = choice_on(v, CFG.ret.enabled ~= false) end
@@ -4656,6 +4709,12 @@ function M.project_pos(cam, sr, x, y, z)
     return nil
 end
 
+M3.project_fn = function(x, y, z)
+    local cam, sr2 = M.get_camera()
+    if not cam then return nil end
+    return M.project_pos(cam, sr2, x, y, z)
+end
+
 project_player = function(p)
     -- [1.0.66] 和 M.get_camera 共用同一份"本帧相机"缓存，一帧只查一次引擎；
     -- 原来这里自己又查一遍 world / units_by_resource / Unit.camera，每帧重复好几次。
@@ -5005,7 +5064,29 @@ local ENEMY_BAD_WORDS = { 'dropship', 'shuttle', 'transport', 'spawner', 'barrel
 local ENEMY_STRUCTURE_BAD_WORDS = { 'dropship', 'shuttle', 'transport', 'barrel', 'hellbomb', 'beacon' }
 -- 与 Enemy HP HUD 3.12.93 的 NON_UNIT_KIND 对齐：这些 kind 都是"事件快照，不绑句柄"的建筑类
 local ENEMY_STRUCT_KINDS = { structure = true, facility = true, destructible = true, prop = true }
-local ENEMY_PART_WORDS = { 'tentacle', '_turret', 'turret_', '_cannon', '_head', '_leg', '_arm', '_wing', '_tail', '_shield', '_hull', '_base' }
+local ENEMY_PART_WORDS = {
+    'tentacle', '_turret', 'turret_', '_cannon', '_head', '_leg', '_arm', '_wing', '_tail', '_shield', '_hull', '_base',
+    '_torso', 'torso_', '_limb', 'limb_', '_vent', 'vent_', '_body', '_plate', '_shell', '_weak', '_pelvis', '_spine',
+}
+-- Pure body-part names that must never masquerade as a species/enemy card title.
+M3.PART_ONLY_NAMES = {
+    torso = true, limb = true, arm = true, leg = true, vent = true, head = true, armor = true,
+    left_arm = true, right_arm = true, left_leg = true, right_leg = true,
+    upper_body = true, lower_body = true, chest = true, abdomen = true, tail = true, wing = true,
+    hull = true, shield = true, tentacle = true, cannon = true, turret = true, weakspot = true,
+    helmet = true, head_armor = true, pelvis = true, spine = true, body = true,
+    ['躯干'] = true, ['肢体'] = true, ['头部'] = true, ['护甲'] = true, ['散热口'] = true,
+    ['左臂'] = true, ['右臂'] = true, ['左腿'] = true, ['右腿'] = true, ['胸部'] = true, ['腹部'] = true,
+}
+function M3.is_part_only_name(s)
+    if type(s) ~= 'string' then return false end
+    local t = s:lower():gsub('^%s+', ''):gsub('%s+$', ''):gsub('%s+', '_')
+    if t == '' then return false end
+    if M3.PART_ONLY_NAMES[t] then return true end
+    local tail = t:match('([^/]+)$') or t
+    if M3.PART_ONLY_NAMES[tail] then return true end
+    return false
+end
 -- 大体型单位不能只采样脚上方 0.8/1.6m；泰坦/强袭虫按身高取多个点。
 local AIM_HEIGHT_FRACS = { 0.15, 0.45, 0.75, 0.95 }
 
@@ -5057,10 +5138,12 @@ function M.enemy_identity_ok(e)
     return true
 end
 
--- kill=false 的敌方部件（触手、炮塔、装甲、头、腿……）不是独立击杀目标。
+-- kill=false 的敌方部件（触手、炮塔、装甲、头、腿、躯干……）不是独立击杀目标。
 -- 建筑整体是目标，不按部件拆。
 local function enemy_part(e)
     if enemy_struct_kind(e.kind) then return false end
+    if e.is_part == true then return true end
+    if M3.is_part_only_name(e.name) or M3.is_part_only_name(e.display_name) then return true end
     if e.enemy == true then return false end
     return enemy_any(enemy_sem(e), ENEMY_PART_WORDS)
 end
@@ -5078,6 +5161,12 @@ local function enemy_root(sem)
     s = s:gsub('_tail.*$', '')
     s = s:gsub('_shield.*$', '')
     s = s:gsub('_hull.*$', '')
+    s = s:gsub('_torso.*$', '')
+    s = s:gsub('_limb.*$', '')
+    s = s:gsub('_vent.*$', '')
+    s = s:gsub('_body.*$', '')
+    s = s:gsub('_plate.*$', '')
+    s = s:gsub('_shell.*$', '')
     s = s:gsub('_base$', '')
     return s
 end
@@ -5091,18 +5180,19 @@ local function enemy_key(e)
 end
 
 -- 优先用 BFV/Enemy HP HUD 的 zh_hans 表；en 模式返回英文语义名。
+-- 2.8.2: Never return a bare torso/limb/part label as the enemy card name.
 local function enemy_name(e)
     local sem = tostring(e.sem or e.semantic_id or '')
     if CFG.ui_lang == 'en' then
         local dn = e.display_name
-        if type(dn) == 'string' and dn ~= '' and not dn:find('[\128-\255]') then return dn end
-        if type(e.name) == 'string' and e.name ~= '' and not e.name:find('[\128-\255]') then
+        if type(dn) == 'string' and dn ~= '' and not dn:find('[\128-\255]') and not M3.is_part_only_name(dn) then return dn end
+        if type(e.name) == 'string' and e.name ~= '' and not e.name:find('[\128-\255]') and not M3.is_part_only_name(e.name) then
             return (e.name:gsub('_', ' '))
         end
         if sem ~= '' then
             local tail = sem:match('([^/]+)$') or sem
             tail = tail:gsub('_base$', ''):gsub('_standard$', ''):gsub('_v%d+$', ''):gsub('_%d+$', ''):gsub('_', ' ')
-            if tail ~= '' then return tail:upper() end
+            if tail ~= '' and not M3.is_part_only_name(tail) then return tail:upper() end
         end
         return 'HOSTILE'
     end
@@ -5116,7 +5206,7 @@ local function enemy_name(e)
     if type(dn) == 'string' and dn ~= '' and ENEMY_TAG_ZH and ENEMY_TAG_ZH[dn] then return ENEMY_TAG_ZH[dn] end
     local ty = string.upper(tostring(e.type or ''))
     if ENEMY_ZH and ENEMY_ZH[ty] then return ENEMY_ZH[ty] end
-    if type(dn) == 'string' and dn ~= '' and dn ~= e.name then return dn end
+    if type(dn) == 'string' and dn ~= '' and dn ~= e.name and not M3.is_part_only_name(dn) then return dn end
     -- 建筑事件常常只有内部名（bug_spawner_shrieker 这种），别把内部名直接甩给玩家
     if type(e.name) == 'string' and ENEMY_TAG_ZH and ENEMY_TAG_ZH[e.name] then return ENEMY_TAG_ZH[e.name] end
     return '敌人'
@@ -5418,11 +5508,40 @@ local function enemy_update(e, dead)
     -- 部件伤害只是近似扣主血，不能把还活着的主目标扣成 0。
     if part and parent and new_max > 0 then hp = math.max(1, hp) end
 
-    if not parent or not r.sem or r.sem == '' then
-        r.sem = tostring(e.semantic_id or r.sem or '')
+    -- 2.8.2: Never let a torso/part sub-event overwrite the main species name or semantic_id.
+    if (not parent and not part) or not r.sem or r.sem == '' then
+        if not part then r.sem = tostring(e.semantic_id or r.sem or '') end
     end
-    if not r.name or r.name == '' or (not part and r.name == '敌人') then
-        r.name = enemy_name(e)
+    if not r.name or r.name == '' then
+        r.name = part and (CFG.ui_lang == 'en' and 'HOSTILE' or '敌人') or enemy_name(e)
+    elseif not part and (r.name == '敌人' or r.name == 'HOSTILE' or M3.is_part_only_name(r.name)) then
+        local cand = enemy_name(e)
+        if cand ~= '' and not M3.is_part_only_name(cand) then r.name = cand end
+    end
+    -- Extract primary weakpoint/damaged zone health ratio for the narrow 6-segment bar above HP.
+    if type(e.zones) == 'table' then
+        local best_z, best_prio = nil, -1
+        for zi = 1, #e.zones do
+            local z = e.zones[zi]
+            if type(z) == 'table' then
+                local zm = tonumber(z.max) or 0
+                local za = tonumber(z.after)
+                if za == nil then za = tonumber(z.health) end
+                if zm > 0 and za ~= nil then
+                    local zk = M3.classify_zone and M3.classify_zone(z) or 'armor'
+                    local zp = (zk == 'head' and 3) or (zk == 'weakspot' and 2) or 1
+                    if (tonumber(z.damage) or 0) > 0 then zp = zp + 2 end
+                    if zp > best_prio then
+                        best_prio = zp
+                        best_z = { frac = math.max(0, math.min(1, za / zm)), name = z.name }
+                    end
+                end
+            end
+        end
+        if best_z then
+            r.zone_frac = best_z.frac
+            r.zone_name = best_z.name
+        end
     end
     r.max = new_max
     r.hp = hp
@@ -5630,7 +5749,28 @@ local function snap_event(e)
         attacker_type    = e.attacker_type,
         unit_id          = tonumber(e.unit_id),
         network_id       = tonumber(e.network_id),
+        is_part          = e.is_part == true,
     }
+    if type(e.zones) == 'table' then
+        local zs = {}
+        for zi = 1, math.min(#e.zones, 16) do
+            local z = e.zones[zi]
+            if type(z) == 'table' then
+                zs[#zs + 1] = {
+                    index = tonumber(z.index),
+                    name = z.name,
+                    hash = z.hash,
+                    before = tonumber(z.before),
+                    after = tonumber(z.after),
+                    health = tonumber(z.health),
+                    max = tonumber(z.max),
+                    damage = tonumber(z.damage),
+                    destroyed = z.destroyed == true,
+                }
+            end
+        end
+        if #zs > 0 then rec.zones = zs end
+    end
     local p = snap_pos(e.position)
     if not p and type(e.entity) == 'table' then
         p = snap_pos(e.entity.pos) or snap_pos(e.entity.position)
@@ -6883,6 +7023,8 @@ local function draw()
     ST.backpack  = S.backpack
     ST.pack_bar  = S.pack_bar
     ST.strikes   = S.strikes
+    ST.aim_raw   = S.aim_raw
+    ST.project_fn = M3.project_fn
     ST.avatar_unit = S.player and S.player.unit or nil
     ST.ammo_fed  = S.ammo_fed
     ST.ammo_fed_kind = S.ammo_fed_kind
@@ -6984,6 +7126,52 @@ local function draw()
             S.in_jammer,S.in_cog=false,false
         end
         local pos=ST.position
+        ST.world_anchor_x, ST.world_anchor_y = nil, nil
+        -- 2.8.2: World-anchor bone follow (backpack -> spine3 -> spine2 -> torso), safely pcall-guarded.
+        if (CFG.follow_mode or 'world') == 'world' and not CFG.reduce_motion and CFG.waist_motion
+            and not VEH.active and sr and type(sr.Unit) == 'table' and ST.avatar_unit then
+            local cam_w, sr_w = M.get_camera()
+            if cam_w and sr_w then
+                local ok_wa, wx_s, wy_s = pcall(function()
+                    local u = ST.avatar_unit
+                    local bones = { 'backpack', 'spine3', 'spine2', 'torso' }
+                    local node_idx = nil
+                    if type(sr.Unit.node) == 'function' then
+                        for bi = 1, #bones do
+                            local ok_n, ni = pcall(sr.Unit.node, u, bones[bi])
+                            if ok_n and ni ~= nil and ni ~= false then node_idx = ni; break end
+                        end
+                    end
+                    local wx, wy, wz
+                    if node_idx ~= nil and type(sr.Unit.world_pose) == 'function' then
+                        local ok_p, pose = pcall(sr.Unit.world_pose, u, node_idx)
+                        if ok_p and pose ~= nil then
+                            local wp = type(sr.Matrix4x4) == 'table' and type(sr.Matrix4x4.translation) == 'function'
+                                and sr.Matrix4x4.translation(pose) or pose
+                            wx, wy, wz = vec3_xyz(sr, wp)
+                        end
+                    end
+                    if not (wx and wy and wz) and pos then
+                        wx, wy, wz = tonumber(pos.x), tonumber(pos.y), (tonumber(pos.z) or 0) + 1.25
+                    end
+                    if not (wx and wy and wz) then return nil end
+                    local fwd = S.aim_fwd
+                    if type(fwd) == 'table' and tonumber(fwd.x) and tonumber(fwd.y) then
+                        local rx, ry = tonumber(fwd.y), -tonumber(fwd.x)
+                        local rlen = math.sqrt(rx * rx + ry * ry)
+                        if rlen > 1e-4 then
+                            wx = wx + (rx / rlen) * 0.48
+                            wy = wy + (ry / rlen) * 0.48
+                        end
+                    end
+                    wz = wz + 0.08
+                    return M.project_pos(cam_w, sr_w, wx, wy, wz)
+                end)
+                if ok_wa and wx_s and wy_s then
+                    ST.world_anchor_x, ST.world_anchor_y = wx_s, wy_s
+                end
+            end
+        end
         if CFG.immersive and CFG.anchor_assist and not CFG.reduce_motion and CFG.waist_motion
             and pos and S.aim_cam and S.aim_fwd and not ST.aiming and not VEH.active then
             local good,x,y=pcall(enemy_bar_screen,pos.x,pos.y,pos.z)

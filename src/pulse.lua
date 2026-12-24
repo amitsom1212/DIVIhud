@@ -1,22 +1,27 @@
--- DIVIhud 2.8.0 Slice 3 (MITNC-1.0 clean-room, pure Lua 5.1, zero FFI).
--- Dark-orange pulse wave (alpha <= 36), enemy marker caps (max 8), and muted #AB4C4B threat banner.
+-- DIVIhud 2.8.2 (MITNC-1.0 clean-room, pure Lua 5.1, zero FFI).
+-- Dual-wave amber pulse scan (pure 2D MDL3.gui), Fig.2 4-corner enemy lock brackets +
+-- crisp 1px vertical stems + overhead carets (max 8), and 2.6.3 frosted crimson threat banner.
 -- Attached to M3.pulse to keep zero additional top-level locals inside the main Lua 5.1 chunk.
 M3.pulse = {}
 do
     local Pulse = M3.pulse
-    local floor, min, max, abs, ceil = math.floor, math.min, math.max, math.abs, math.ceil
+    local floor, min, max, abs, sqrt = math.floor, math.min, math.max, math.abs, math.sqrt
 
-    local PULSE_ORANGE = { 216, 100, 42 }   -- #D8642A
-    local BANNER_BG    = { 174, 54, 53 }    -- #AE3635 (rich solid TD2 crimson, reads crisply on bright/purple maps)
+    local PULSE_ORANGE = { 216, 100, 42 }   -- #D8642A primary wave
+    local PULSE_AMBER  = { 242, 162, 74 }   -- warm amber secondary wave
+    local BANNER_TINT  = { 178, 44, 46 }    -- restrained crimson tint over frosted td2_body glass
     local BANNER_TEXT  = { 253, 245, 230 }  -- #FDF5E6
+    local TIER_RED     = { 208, 69, 62 }    -- #D0453E normal (tier 1-2)
+    local TIER_PURPLE  = { 155, 107, 232 }  -- #9B6BE8 elite (tier 3)
+    local TIER_GOLD    = { 229, 184, 66 }   -- #E5B842 heavy / boss (tier 4-5)
     local DARK         = { 10, 12, 16 }
     local WHITE        = { 255, 255, 255 }
 
-    Pulse.WAVE_DUR = 0.80
+    Pulse.WAVE_DUR = 0.92
     Pulse.BANNER_IN = 0.25
     Pulse.BANNER_HOLD = 4.80
     Pulse.BANNER_OUT = 0.45
-    Pulse.COOLDOWN = 25.0
+    Pulse.COOLDOWN = 15.0
     Pulse.BURST_DUR = 3.0
     Pulse.MAX_MARKERS = 8
 
@@ -50,10 +55,27 @@ do
         return st
     end
 
-    function Pulse.trigger(now, count, silent)
+    function Pulse.enemy_tier(e)
+        if type(e) ~= 'table' then return 1 end
+        local t = tonumber(e.tier)
+        if t and t >= 1 then return floor(min(5, t)) end
+        local mh = tonumber(e.max_health) or tonumber(e.max) or 0
+        if mh >= 2500 then return 5
+        elseif mh >= 1000 then return 4
+        elseif mh >= 600 then return 3
+        elseif mh >= 250 then return 2 end
+        return 1
+    end
+
+    local function tier_color(tier)
+        if tier >= 4 then return TIER_GOLD
+        elseif tier == 3 then return TIER_PURPLE end
+        return TIER_RED
+    end
+
+    local function fire(now, count, silent)
         now = tonumber(now) or 0
         count = max(0, min(99, floor(tonumber(count) or st.ent_n or 0)))
-        if now - st.last_trigger < Pulse.COOLDOWN then return false end
         st.last_trigger = now
         st.wave_t0 = now
         st.banner_t0 = now
@@ -63,6 +85,16 @@ do
             pcall(Cue.on_pulse_scan, count, now)
         end
         return true
+    end
+
+    function Pulse.trigger(now, count, silent)
+        now = tonumber(now) or 0
+        if now - st.last_trigger < Pulse.COOLDOWN then return false end
+        return fire(now, count, silent)
+    end
+
+    function Pulse.manual_trigger(now, count, silent)
+        return fire(now, count, silent)
     end
 
     -- Reads D.entities (5Hz baseline, temporary 10Hz burst during scan window) + D.marks()
@@ -91,6 +123,10 @@ do
             end
         end
 
+        local mpx = type(me_pos) == 'table' and tonumber(me_pos.x) or nil
+        local mpy = type(me_pos) == 'table' and tonumber(me_pos.y) or nil
+        local mpz = type(me_pos) == 'table' and tonumber(me_pos.z) or nil
+
         local ok, rows = pcall(d0.entities, {
             kinds = { 'enemy', 'enemy_turret' },
             near = me_pos,
@@ -105,11 +141,21 @@ do
                     n = n + 1
                     local dst = st.entities[n]
                     if not dst then dst = {}; st.entities[n] = dst end
-                    dst.x = tonumber(r.position.x) or 0
-                    dst.y = tonumber(r.position.y) or 0
-                    dst.z = tonumber(r.position.z) or 0
+                    local ex = tonumber(r.position.x) or 0
+                    local ey = tonumber(r.position.y) or 0
+                    local ez = tonumber(r.position.z) or 0
+                    local mh = tonumber(r.max_health) or tonumber(r.health_max) or 0
+                    dst.x, dst.y, dst.z = ex, ey, ez
                     dst.kind = r.kind
                     dst.name = r.name
+                    dst.max_health = mh
+                    dst.tier = (mh >= 2500 and 5) or (mh >= 1000 and 4) or (mh >= 600 and 3) or 1
+                    if mpx and mpy and mpz then
+                        local dx, dy, dz = ex - mpx, ey - mpy, ez - mpz
+                        dst.dist = floor(sqrt(dx * dx + dy * dy + dz * dz) + 0.5)
+                    else
+                        dst.dist = nil
+                    end
                     dst.t = now
                 end
             end
@@ -122,7 +168,7 @@ do
             if okm and type(mk) == 'table' then st.marks = mk end
         end
 
-        if n > 0 and (force_burst or (st.last_trigger < -100) or (now - st.last_trigger >= Pulse.COOLDOWN and n >= 3)) then
+        if n > 0 and (force_burst or (st.last_trigger < -100) or (now - st.last_trigger >= Pulse.COOLDOWN and n >= 2)) then
             Pulse.trigger(now, n, false)
         end
         return n
@@ -136,6 +182,48 @@ do
         return string.format('侦测到 %02d 个威胁', c), false
     end
 
+    local function draw_lock_bracket(sx, sy, s, tier, col_t, ma, dist_m)
+        local br = 6.5 * s
+        local arm = 3.2 * s
+        local th = max(1, 1.3 * s)
+        local sh_a = floor(ma * 0.52)
+        -- 1. 4-corner micro square bracket (with subtle dark backing)
+        local corners = {
+            { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 },
+        }
+        for ci = 1, 4 do
+            local cx, cy = sx + corners[ci][1] * br, sy + corners[ci][2] * br
+            local hx, vy = -corners[ci][1] * arm, -corners[ci][2] * arm
+            line(cx, cy + 1, cx + hx, cy + 1, th + 0.8 * s, DARK, sh_a)
+            line(cx + 1, cy, cx + 1, cy + vy, th + 0.8 * s, DARK, sh_a)
+            line(cx, cy, cx + hx, cy, th, col_t, ma)
+            line(cx, cy, cx, cy + vy, th, col_t, ma)
+        end
+        -- 1px center dot
+        rect(sx - 0.8 * s, sy - 0.8 * s, max(1.4, 1.6 * s), max(1.4, 1.6 * s), col_t, ma)
+
+        -- 2. Crisp 1px vertical stem rising straight from square bracket to overhead caret
+        local stem_h = (tier >= 4 and 34 or 28) * s
+        local stem_y = max(24 * s, sy - stem_h)
+        local top_start = sy - br - 1
+        if top_start > stem_y + 4 * s then
+            line(sx, top_start, sx, stem_y + 4 * s, max(1, s), col_t, floor(ma * 0.78))
+        end
+
+        -- 3. Overhead tier-colored caret (reusing authentic TD2 td2_detect_mark with subtle dark backing)
+        local msz = 11 * s
+        Materials.paint('td2_detect_mark', sx - msz * 0.5 + 1, stem_y - msz * 0.5 + 1, msz, msz, DARK, sh_a)
+        Materials.paint('td2_detect_mark', sx - msz * 0.5, stem_y - msz * 0.5, msz, msz, col_t, ma)
+
+        -- Optional compact distance tag (e.g. 12M)
+        if dist_m and dist_m > 0 and dist_m < 999 then
+            local lbl = string.format('%02dM', floor(dist_m + 0.5))
+            if Waist and type(Waist.glyph) == 'function' then
+                Waist.glyph(lbl, sx, stem_y - msz * 0.5 - 10 * s, 9.5 * s, col_t, floor(ma * 0.92), 'center', nil, true)
+            end
+        end
+    end
+
     function Pulse.draw(state, g, project_fn)
         if CFG.pulse_scan == false then return end
         local now = tonumber(state.now) or 0
@@ -143,55 +231,64 @@ do
         local op = max(0, min(1, tonumber(CFG.pulse_alpha) or 1.0))
         if op <= 0.01 then return end
 
-        -- Allow deterministic preview/test overrides via state.pulse_wave / state.pulse_banner
         local wave_t0 = state.pulse_wave_t0 or st.wave_t0
         local ban_t0 = state.pulse_banner_t0 or st.banner_t0
         local ban_cnt = state.pulse_count or st.banner_count
         local list = state.pulse_entities or st.entities
 
-        -- 1. Low-saturation dark orange radial pulse wave (0.80s, alpha <= 36)
+        -- 1. Pure 2D dual-wave warm amber/orange radial grid pulse sweep (alpha <= 74 primary / <= 52 secondary)
         if wave_t0 then
             local age = now - wave_t0
             if age >= 0 and age < Pulse.WAVE_DUR then
                 local k = age / Pulse.WAVE_DUR
                 local ease = 1 - (1 - k) ^ 2
                 local cx, cy = M3.sw * 0.5, M3.sh * 0.5
-                local max_r = min(M3.sw, M3.sh) * 0.58
-                local r = max(24 * s, max_r * (0.14 + 0.86 * ease))
-                local a_wave = floor(min(36, 36 * (1 - abs(k * 2 - 1) ^ 1.3) * op))
+                local max_r = min(M3.sw, M3.sh) * 0.60
+                local r = max(28 * s, max_r * (0.12 + 0.88 * ease))
+                local a_wave = floor(min(74, 74 * (1 - abs(k * 2 - 1) ^ 1.25) * op))
                 if a_wave > 0 then
                     Materials.paint('td2_pulse_scan', cx - r, cy - r, r * 2, r * 2, PULSE_ORANGE, a_wave)
-                    Materials.paint('td2_radial_grid', cx - r * 0.78, cy - r * 0.78, r * 1.56, r * 1.56,
-                        PULSE_ORANGE, floor(a_wave * 0.55))
+                    Materials.paint('td2_radial_grid', cx - r * 0.82, cy - r * 0.82, r * 1.64, r * 1.64,
+                        PULSE_ORANGE, floor(a_wave * 0.62))
+                end
+                -- Lagging warm amber secondary wavefront
+                local k2 = k - 0.14
+                if k2 > 0 and k2 < 0.86 then
+                    local nk = k2 / 0.86
+                    local ease2 = 1 - (1 - nk) ^ 2
+                    local r2 = max(22 * s, max_r * (0.10 + 0.82 * ease2))
+                    local a2 = floor(min(52, 52 * (1 - abs(nk * 2 - 1) ^ 1.25) * op))
+                    if a2 > 0 then
+                        Materials.paint('td2_pulse_scan', cx - r2, cy - r2, r2 * 2, r2 * 2, PULSE_AMBER, a2)
+                    end
                 end
             elseif not state.pulse_wave_t0 and age >= Pulse.WAVE_DUR then
                 st.wave_t0 = nil
             end
         end
 
-        -- 2. Projected enemy markers (max 8, detect_state.png inverted V with dark backing)
+        -- 2. Fig.2 enemy lock brackets: 4-corner micro square + 1px vertical stem + overhead caret (max 8)
         if type(list) == 'table' and #list > 0 and type(project_fn) == 'function' then
             local shown = 0
-            local msz = 16 * s
             for i = 1, #list do
                 if shown >= Pulse.MAX_MARKERS then break end
                 local e = list[i]
-                if e and (not e.t or (now - e.t) < 2.2) then
-                    local sx, sy = project_fn(e.x, e.y, (e.z or 0) + 1.4)
-                    if sx and sy and sx > 8 and sx < M3.sw - 8 and sy > 8 and sy < M3.sh - 8 then
+                if e and (not e.t or (now - e.t) < 2.6) then
+                    local sx, sy = project_fn(e.x, e.y, (e.z or 0) + 1.35)
+                    if sx and sy and sx > 12 and sx < M3.sw - 12 and sy > 12 and sy < M3.sh - 12 then
                         shown = shown + 1
-                        local fade = e.t and max(0, min(1, 1 - (now - e.t) / 2.2)) or 1
-                        local ma = floor(225 * fade * op)
-                        if ma > 4 then
-                            Materials.paint('td2_detect_mark', sx - msz * 0.5 + 1, sy - msz * 0.5 + 1, msz, msz, DARK, floor(ma * 0.7))
-                            Materials.paint('td2_detect_mark', sx - msz * 0.5, sy - msz * 0.5, msz, msz, PULSE_ORANGE, ma)
+                        local fade = e.t and max(0, min(1, 1 - (now - e.t) / 2.6)) or 1
+                        local ma = floor(238 * fade * op)
+                        if ma > 6 then
+                            local tier = Pulse.enemy_tier(e)
+                            draw_lock_bracket(sx, sy, s, tier, tier_color(tier), ma, tonumber(e.dist))
                         end
                     end
                 end
             end
         end
 
-        -- 3. Muted #AB4C4B threat banner tightly above waist white bar (221 x 34 px @ 1080p)
+        -- 3. Threat banner: 2.6.3 frosted etched glass (td2_body) + restrained semi-transparent crimson tint
         if ban_t0 and g then
             local age = now - ban_t0
             local total = Pulse.BANNER_IN + Pulse.BANNER_HOLD + Pulse.BANNER_OUT
@@ -205,7 +302,6 @@ do
                 local x = g.x + (g.total_w - w) * 0.5
                 if x < 8 then x = 8 elseif x + w > M3.sw - 8 then x = M3.sw - w - 8 end
                 local y_top = g.mode and (g.y - 38 * s) or g.y
-                -- Stack cleanly above active POI discovery flashback card when both are visible
                 local poi_up = (state.place and CFG.landmarks ~= false and not state.aiming
                     and state.valid_hp ~= false and not (state.heat and state.heat.locked)
                     and not (M3.effects and M3.effects.critical)
@@ -215,15 +311,15 @@ do
                 local y = max(8, y_top - poi_up - h - 6 * s)
                 local draw_w = max(1, w * (0.28 + 0.72 * Motion.ease(enter)))
                 local bop = max(0, min(1, tonumber(CFG.pulse_banner_alpha) or op))
-                local ba = floor(240 * fade * bop)
                 local ta = floor(255 * fade * bop)
 
-                -- Solid frosted backing + subtle dark drop shadow + crisp 1px top/bottom hairlines
-                rect(x - 1, y + 1, draw_w + 2, h + 1, DARK, floor(150 * fade * bop))
-                rect(x, y, draw_w, h, BANNER_BG, ba)
+                -- Subtle outer shadow + 2.6.3 frosted etched glass + translucent crimson tint (alpha <= 122)
+                rect(x - 1, y + 1, draw_w + 2, h + 1, DARK, floor(92 * fade * bop))
+                Materials.paint('td2_body', x, y, draw_w, h, WHITE, floor(225 * fade * bop))
+                rect(x, y, draw_w, h, BANNER_TINT, floor(118 * fade * bop))
                 rect(x, y, draw_w, max(1, s), BANNER_TEXT, floor(185 * fade * bop))
-                rect(x, y + h - max(1, s), draw_w, max(1, s), DARK, floor(180 * fade * bop))
-                -- Soft intro sweep using etch_sweep.png (alpha <= 155)
+                rect(x, y + h - max(1, s), draw_w, max(1, s), DARK, floor(155 * fade * bop))
+                -- Soft intro sweep using etch_sweep.png
                 if age < 0.45 then
                     local sk = age / 0.45
                     local sw_band = w * 0.24

@@ -256,12 +256,24 @@ do
     -- ================================================================
     -- 3. Throw model
     -- ================================================================
+    -- 2.8.2: Safely handle both animation_get_variable(unit, name) and
+    -- animation_find_variable(unit, name) -> animation_get_variable(unit, idx).
     function Arc.detect_throw_kind(sr, avatar_unit)
         if sr == nil or avatar_unit == nil then return nil end
-        local ok, value = pcall(function()
-            return sr.Unit.animation_get_variable(avatar_unit, 'weapon_selected')
-        end)
-        if not ok then return nil end
+        local Unit = sr.Unit
+        if type(Unit) ~= 'table' or type(Unit.animation_get_variable) ~= 'function' then return nil end
+        local value
+        if type(Unit.animation_find_variable) == 'function' then
+            local okf, idx = pcall(Unit.animation_find_variable, avatar_unit, 'weapon_selected')
+            if okf and idx ~= nil then
+                local okg, v = pcall(Unit.animation_get_variable, avatar_unit, idx)
+                if okg and v ~= nil then value = v end
+            end
+        end
+        if value == nil then
+            local ok, v = pcall(Unit.animation_get_variable, avatar_unit, 'weapon_selected')
+            if ok then value = v end
+        end
         value = finite(value)
         if value == 40 then return 'stratagem_ball' end
         if value == 41 then return 'grenade_throw' end

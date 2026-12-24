@@ -1,6 +1,6 @@
-# DIVIhud 2.8.1 (Public Edition)
+# DIVIhud 2.8.2 (Public Edition)
 
-Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, continuous solid white backpack rail with intermittent scan sweep, dynamic stratagem ready pulses, enemy armor bars with tactical red damage-loss trails, 5-level TD2 hitmarkers with diamond weakspot X, 4-color floating damage column, solid crimson threat banner & dark-orange pulse scan, non-bounce throw arc estimate & `D.strikes()` markers, lively motion with subtle horizontal micro-scanlines & 1-3px parallax, and a 6-namespace SHD tactical voice channel.
+Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, slender end-capped continuous white backpack rail with feathered glass sheen, dynamic stratagem ready pulses, Fig.2-styled tier-colored unsegmented enemy HP bars (red/purple/gold) with a narrow 6-segment weakpoint bar above, refined center-anchored 5-level TD2 hitmarkers with diamond weakspot X, 4-color floating damage column, frosted crimson threat banner & dual-wave amber pulse scan with 4-corner lock brackets + 1px stems, non-bounce throw arc estimate & `D.strikes()` markers, Stingray bone world-anchor follow with 2-4px parallax, and a 6-namespace SHD tactical voice channel.
 
 This Public Edition defaults to **pure English** across all HUD readouts, popups, subtitles, and MDL Settings, ships baked glyph sheets from the open-source **Rajdhani** typeface (SIL Open Font License 1.1), and lets you switch freely between **English / Bilingual (EN+ZH) / Chinese** in-game.
 
@@ -10,6 +10,13 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 - **HD2 Data Hub `0.7.5`**
 - Pure Lua 5.1 runtime (no LuaJIT / `ffi` / `bit` / `PhysicsWorld.raycast`); EAC-compatible MDL3 addon packaging
 - Enable only one HUD overlay mod at a time
+
+## Highlights (2.8.2)
+
+- **Throw Arc Fix & Center-Anchored Hitmarkers**: Decoupled `Arc.detect_throw_kind` from empty `strikes = {}` tables (fixing the Lua `not {}` dead bug), added `animation_find_variable` + `animation_get_variable` dual compatibility, and locked hitmarkers strictly to the fixed screen aim center with refined minimalist TD2 strokes.
+- **Fig.2 Pulse Lock & Enemy Weakpoint Bar**: Pure 2D dual-wave amber pulse scan (`15s` cooldown, manual trigger helper) with 4-corner tier-colored lock brackets, crisp 1px vertical stems, and overhead carets/distances (max 8); unsegmented solid enemy HP bars colored by tier (normal `#D0453E`, elite `#9B6BE8`, heavy `#E5B842`) plus a narrow 6-segment weakpoint bar directly above (hidden when no zone data exists); frosted etched crimson threat banner (`td2_body` + semi-transparent crimson tint).
+- **Slender End-Capped Backpack Rail & World-Anchor Follow**: Minimalist continuous white rail with 1px vertical end-caps and feathered `td2_pack_sheen.png` sweep; Stingray bone world-anchor projection (`backpack`/`spine3`/`spine2`/`torso`) with damped follow/parallax and `HUD Follow Mode` setting (`World Anchor` / `Screen Elastic` / `Locked`).
+- **One-Shot Unknown Stratagem Log**: Logs each unmapped stratagem icon once (`stratagem_unknown:`) so newly added stratagems (such as Shield Breaker) can be identified quickly in-game.
 
 ## Highlights (2.8.0)
 
@@ -35,7 +42,8 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 | Setting | Default | Notes |
 |---|---|---|
 | `HUD / Subtitle Language` | `English` | `English` / `Bilingual (EN+ZH)` / `Chinese` |
-| `Pulse Scan & Threat Banner` | `ON` | Toggle dark-orange pulse wave, markers, and threat banner |
+| `HUD Follow Mode` | `World Anchor` | `World Anchor` (bone projection) / `Screen Elastic` / `Locked` |
+| `Pulse Scan & Threat Banner` | `ON` | Toggle dual-wave amber pulse, Fig.2 lock markers, and frosted crimson banner |
 | `Pulse Opacity` | `1.0` | `0.0 - 1.0` multiplier for pulse layer opacity |
 | `Throw Arc & Strikes (Est.)` | `ON` | Basic non-bounce throw arc estimate (reference only) + `D.strikes()` |
 | `Voice Mode` | `TD2 ISAC` | `Off` / `SFX Only` / `TD2 ISAC` |

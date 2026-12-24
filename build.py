@@ -1,4 +1,4 @@
-"""Build Arsenal ZIPs for DIVIhud 2.8.1 (live fixes + RawData sync + lively motion + MITNC-1.0)."""
+"""Build Arsenal ZIPs for DIVIhud 2.8.2 (throw arc fix + centered hitmarker + Fig.2 pulse/weakpoint + frosted crimson banner + world anchor)."""
 import argparse
 import hashlib
 import importlib.util
@@ -17,13 +17,13 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.1.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.1-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.2.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.2-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
 MOD = "mods/local/division_hud"
-VERSION = "2.8.1"
+VERSION = "2.8.2"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -204,7 +204,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     base = read_zip(BASE_ZIP)
     patched, gpu = merge(base, extension)
     manifest = json.loads(base["manifest.json"])
-    manifest["Version"] += 17
+    manifest["Version"] += 18
     mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
     if profile == "ofl":
         manifest["Name"] = f"DIVIhud {VERSION} Public (MDL3)"
@@ -226,6 +226,27 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
         )
         changelog_en = (
             f"# {VERSION} (DIVIhud Public)\n\n"
+            "- Fixed P0 throw arc dead logic: decoupled `Arc.detect_throw_kind` from empty `strikes = {}` table "
+            "(Lua `not {}` is false), added `animation_find_variable` + `animation_get_variable` dual compatibility, "
+            "and added low-frequency `throw_kind=` state-change logging.\n"
+            "- Anchored hitmarkers strictly to fixed screen aim center (`cross_x/cross_y`, never chasing dynamic "
+            "`ret_x/ret_y`) and refined strokes into crisp minimalist TD2 geometry.\n"
+            "- Prevented torso/limb/part sub-events from overwriting main enemy names or spawning bare part-name cards; "
+            "forwarded `e.zones` through `snap_event` for live weakpoint tracking.\n"
+            "- Added one-shot unknown stratagem icon diagnostic logging (`stratagem_unknown:`) so unmapped new "
+            "stratagems (such as Shield Breaker) can be identified in one mission.\n"
+            "- Upgraded Pulse Scan (pure 2D `MDL3.gui`): dual-wave amber radial sweep (`alpha` up to 74, `15s` cooldown, "
+            "`manual_trigger`), Fig.2 4-corner enemy lock brackets (red/purple/gold) + crisp 1px vertical stem + "
+            "overhead caret and distance label (max 8).\n"
+            "- Rebuilt enemy HP bars (Fig.2): continuous unsegmented solid fill strictly colored by tier "
+            "(normal `#D0453E`, elite `#9B6BE8`, heavy `#E5B842`) with a narrow 6-segment weakpoint bar directly above "
+            "(strictly hidden when no usable zone data exists).\n"
+            "- Converted threat banner to `2.6.3` etched frosted glass (`td2_body`) with restrained semi-transparent "
+            "crimson tint, and refined top backpack rail with 1px end-caps and feathered `td2_pack_sheen.png` sweep.\n"
+            "- Upgraded HUD follow to Stingray bone world-anchor projection (`backpack`/`spine3`/`spine2`/`torso`) "
+            "with damped `follow`/`steady`/`AIM_EASE`, 2-4px parallax, and `follow_mode` setting "
+            "(`World Anchor` / `Screen Elastic` / `Locked`).\n\n"
+            "# 2.8.1 (DIVIhud Public)\n\n"
             "- Fixed P0 invisible HUD on drop: isolated every sub-module inside `M3.hud` with independent `pcall` "
             "and guaranteed `finish()` (one failing sub-layer never calls `M3.drop()`); relaxed `Guard` circuit-breaker "
             "thresholds for 25-30 FPS combat (`120ms` / `28ms x 4`); improved `S.landed` detection so players sprinting "

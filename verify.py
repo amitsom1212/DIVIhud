@@ -21,7 +21,7 @@ def verify_archive(path, font_profile="borda"):
     original_manifest = json.loads(base["manifest.json"])
     manifest = json.loads(release["manifest.json"])
     assert UUID(manifest["Guid"]) == UUID(original_manifest["Guid"])
-    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 17
+    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 18
     assert "DIVIhud" in manifest["Name"] and VERSION in manifest["Name"]
     assert "licenses/MITNC-1.0.txt" in release, "Both builds must ship licenses/MITNC-1.0.txt"
     mitnc_text = release["licenses/MITNC-1.0.txt"].decode("utf-8")
@@ -124,6 +124,15 @@ def verify_archive(path, font_profile="borda"):
     verify_artwork(src, prefix, images, font_profile=profile)
     assert len(release[GPU]) - len(base[GPU]) <= 3 * 1024 * 1024
     print(f"ZIP/manifest valid ({profile}). {len(all_names)} material/texture pairs and all image names resolve.")
+    if prefix + "td2_pack_sheen" in images:
+        sw, sh, sdata = images[prefix + "td2_pack_sheen"]
+        left_max = max(sdata[(y * sw + 0) * 4 + 3] for y in range(sh))
+        right_max = max(sdata[(y * sw + (sw - 1)) * 4 + 3] for y in range(sh))
+        center_max = max(sdata[(y * sw + sw // 2) * 4 + 3] for y in range(sh))
+        assert left_max == 0 and right_max == 0 and center_max >= 200, (
+            f"td2_pack_sheen edges must feather to 0 (L={left_max}, R={right_max}, C={center_max})"
+        )
+        print(f"td2_pack_sheen feather check passed (edges=0, peak={center_max}).")
     print(f"All {len(legacy_images())} original images have identical CPU and GPU data.")
     return src, all_names, images
 
@@ -243,7 +252,7 @@ def verify_lua(src, names, font_profile="borda"):
     assert src.rstrip().endswith("return M")
     test_source = src.rstrip().removesuffix("return M") + (
         "return {mod=M, renderer=M3, cfg=CFG, register=register_settings, "
-        "lookup=StratagemIcons.resolve, refresh_stratagems=refresh_stratagems, "
+        "lookup=StratagemIcons.resolve, stratagem_icons=StratagemIcons, refresh_stratagems=refresh_stratagems, "
         "places=Places, cue=Cue, guard=M3.guard, pulse=M3.pulse, arc=M3.arc, draw=draw, state=S, "
         "stratagem_called=on_stratagem_called, mission_started=on_mission_started, "
         "mission_ended=Cue.on_mission_ended, "
@@ -259,7 +268,7 @@ def verify_lua(src, names, font_profile="borda"):
     print("Standard Lua 5.1 checks passed: default logging, multiplayer join/host changes, settings and pure TD2 layers.")
     print("SHD Joint Tactical Channel tests passed: 6 NS / 183 ADPCM clips, 170 bilingual captions, 9 speakers, "
           "Shuffle Bag non-repeat, Fish Tacos continuity, friendly-fire HOTFIX disabled, tiered idle 60s/120s, "
-          "per-layer release, 307ms latency safe placement, and all 2.6.3-2.8.1 regressions.")
+          "per-layer release, 307ms latency safe placement, and all 2.6.3-2.8.2 regressions.")
     print(f"DIVIhud {VERSION} ({font_profile}) tests passed: EN-only/ZH/BI, MITNC-1.0, live-fixes, RawData facts & lively motion.")
     return frames
 

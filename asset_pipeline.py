@@ -26,7 +26,7 @@ TD2_V280_TEX = {
 POI_SIGNS = ("data", "fort", "power", "cargo", "evac", "bio", "spire", "nest")
 SURFACES = (
     "mist_edge", "mist_light", "mist_array", "etch_sweep", "etch_break",
-    "td2_body", "td2_slot", "td2_comms",
+    "td2_body", "td2_slot", "td2_comms", "td2_pack_sheen",
     "td2_pulse_scan", "td2_radial_grid", "td2_detect_mark", "td2_caution",
     "mist_radar", "mist_link", "mist_probe", "mist_capsule",
 ) + tuple("mist_" + k for k in POI_SIGNS)
@@ -155,6 +155,19 @@ def signs(directory):
 def effects(directory):
     mask(directory, "etch_sweep", 64, 64, lambda x, y, u, v:
          (0.52 + 0.32 * cos(1.57 * y) + 0.16 * sin(0.49 * y)) * u ** 2.7 * (1 - abs(v * 2 - 1) ** 5))
+
+    # 2.8.2: Ultra-smooth feathered diagonal-horizontal glass sheen for top backpack rail.
+    # Strictly fades to alpha=0 at both horizontal edges (no hard brick cut).
+    def pack_sheen(x, y, u, v):
+        if u <= 0.0 or u >= 1.0:
+            return 0.0
+        tilt = u + (v - 0.5) * 0.28
+        core = exp(-((tilt - 0.50) / 0.19) ** 2)
+        edge_fade = sin(pi * u) ** 1.4
+        vert_soft = 0.86 + 0.14 * sin(pi * v)
+        return max(0.0, min(1.0, core * edge_fade * vert_soft))
+
+    mask(directory, "td2_pack_sheen", 128, 16, pack_sheen)
 
     def breaks(x, y, u, v):
         if y in (1, 2):

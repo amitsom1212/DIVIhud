@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.8.1' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.2' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -118,7 +118,7 @@ if font_profile == 'ofl' then
 end
 callbacks['division_hud.ui_lang'](2) -- run baseline regression suite in 'bi' mode
 assert(C.hud_off_x == 12 and C.ret.enabled == false and C.ammo.big_size == 42)
-assert(C.waist_motion and C.waist_strength == 0.65)
+assert(C.waist_motion and C.waist_strength == 1.0)
 assert(specs['division_hud.waist_motion'].type == 'choice')
 assert(specs['division_hud.waist_strength'].type == 'slider')
 assert(C.immersive and C.landmarks and C.signal_loss and not C.reduce_motion)
@@ -259,17 +259,17 @@ assert(math.abs(S.incoming[127] - 7.6) < 0.001) -- HUD still keys call-in time b
 HD2Data = nil
 do
     assert(not C.debug_log and not C.probe_turrets)
-    local before = log_opens
+    local before, before_w = log_opens, log_writes
     for i = 1, 200 do
         hud.log('dbg aim: sample')
         hud.tp_damage({ attacker_name = 'turret', damage = i, name = 'target' })
     end
     assert(log_opens == before, 'debug output opened the log with default settings')
     hud.log('critical test', true)
-    assert(log_opens == before + 1 and log_writes == 1)
+    assert(log_opens == before + 1 and log_writes == before_w + 1)
     C.debug_log = true
     hud.log('debug test')
-    assert(log_opens == before + 2 and log_writes == 2)
+    assert(log_opens == before + 2 and log_writes == before_w + 2)
     C.debug_log = false
 
     local S, M = hud.state, hud.mod
@@ -523,7 +523,7 @@ for i = 1, 8 do
     render(9.45 + i * 0.045)
 end
 assert(R.LAY.x ~= start_x or R.waist_motion.sample_y ~= 0, 'motion never moved')
-assert(math.abs(R.LAY.x - start_x) <= 32)
+assert(math.abs(R.LAY.x - start_x) <= 46)
 C.waist_motion = false
 render(9.84)
 assert(R.LAY.x == start_x and R.waist_motion.sample_y == 0)
@@ -1957,24 +1957,27 @@ do
     assert(P3.banner_text(9, 'en') == '09 THREATS DETECTED')
     assert(P3.banner_text(9, 'bi') == '侦测到 09 个威胁')
     R.dirty = true; R.hud(bp_s)
-    local wave_a, mark_n, banner_ok = nil, 0, false
+    local wave_a, mark_n, banner_glass, banner_tint = nil, 0, false, false
     for _, d in ipairs(R.canvas_top.draws) do
         if d.kind == 'image' and d.name:sub(-14) == 'td2_pulse_scan' then
-            wave_a = d.color and d.color[4] or 255
+            local wa = d.color and d.color[4] or 255
+            if not wave_a or wa > wave_a then wave_a = wa end
         elseif d.kind == 'image' and d.name:sub(-15) == 'td2_detect_mark' then
             mark_n = mark_n + 1
-        elseif d.kind == 'rect' and d.color and d.color[1] == 174 and d.color[2] == 54 and d.color[3] == 53 and (d.color[4] or 0) >= 200 then
-            banner_ok = true
+        elseif d.kind == 'image' and d.name:sub(-8) == 'td2_body' then
+            banner_glass = true
+        elseif d.kind == 'rect' and d.color and d.color[1] == 178 and d.color[2] == 44 and d.color[3] == 46 and (d.color[4] or 0) <= 140 then
+            banner_tint = true
         end
     end
-    assert(wave_a and wave_a <= 36, 'pulse wave alpha must be <= 36, got ' .. tostring(wave_a))
-    assert(mark_n == 16, 'expected 8 markers (8 orange + 8 shadow = 16 draws), got ' .. mark_n)
-    assert(banner_ok, 'threat banner solid crimson #AE3635 rect missing')
-    -- Trigger cooldown check (>= 25s)
+    assert(wave_a and wave_a <= 78, 'pulse wave alpha must be <= 78, got ' .. tostring(wave_a))
+    assert(mark_n == 16, 'expected 8 markers (8 tier + 8 shadow = 16 draws), got ' .. mark_n)
+    assert(banner_glass and banner_tint, 'threat banner frosted td2_body + translucent crimson tint missing')
+    -- Trigger cooldown check (>= 15s)
     P3.reset()
     assert(P3.trigger(100.0, 5, true) == true)
     assert(P3.trigger(110.0, 6, true) == false)
-    assert(P3.trigger(126.0, 7, true) == true)
+    assert(P3.trigger(116.0, 7, true) == true)
     P3.reset()
     R.reset()
 end
@@ -2049,16 +2052,21 @@ do
     R.reset()
 end
 
--- 2.8.1 live-fix regression suite:
---   1) M3.hud sub-module error isolation (never calls M3.drop() / sets M3.failed)
---   2) M3.waist_sig cleared on M3.drop() so rebuilt canvas redraws labels immediately
---   3) Continuous solid white backpack bar (NO 20 segments) + visible scan sweep
---   4) Enemy low HP stays pure WHITE (heavy) / ORANGE (normal); red ONLY marks lost damage trail
---   5) Lively motion() amplitude + micro-parallax + reduce_motion zeroes offsets
---   6) RawData 1.007.200 armor_set numeric IDs & weakspot zone hashes
+-- 2.8.1 & 2.8.2 regression suite:
+--   1) M3.hud sub-module error isolation + M3.drop() clears waist_sig
+--   2) End-capped slender continuous white backpack rail + feathered td2_pack_sheen sweep
+--   3) Fig.2 tier-colored unsegmented solid enemy HP bars (red/purple/gold) + narrow 6-seg weakpoint bar
+--   4) strikes == {} empty table STILL triggers Arc.detect_throw_kind throw arc
+--   5) Hitmarker strictly anchored to fixed cross_x/cross_y (never chases ret_x/ret_y)
+--   6) Torso/limb sub-part never overwrites main enemy species name or emits bare part title
+--   7) Frosted etched crimson threat banner (td2_body + translucent crimson tint alpha <= 140)
+--   8) Fig.2 pulse 4-corner lock brackets + 1px stem + caret + manual_trigger + dual-wave alpha <= 78
+--   9) World-anchor bone follow + fallback + edge clamp + locked/reduce_motion zeroing
+--  10) StratagemIcons.on_unknown fires once per unknown stratagem key
+--  11) RawData 1.007.200 armor_set numeric IDs & weakspot hashes
 do
     local A, P3 = hud.arc, hud.pulse
-    -- (1) Sub-module error isolation
+    -- (1) Sub-module error isolation & M3.drop() waist_sig reset
     R.reset(); R.begin(1920)
     screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
     local orig_pdraw = P3.draw
@@ -2068,86 +2076,177 @@ do
     R.dirty = true; R.hud(iso_s)
     assert(not R.failed and R.canvas ~= nil and R.canvas_waist.commits > 0, 'sub-module error must not drop main HUD')
     P3.draw = orig_pdraw
-
-    -- (2) M3.drop() clears waist_sig so fresh canvas always renders labels
-    R.drop(); R.begin(1920)
-    R.hud(iso_s)
+    R.drop(); R.begin(1920); R.hud(iso_s)
     assert(R.canvas_waist.commits == 1, 'fresh canvas after M3.drop() must redraw waist labels')
 
-    -- (3) Continuous solid white backpack bar (no 20 segments) + high-contrast scan sweep
+    -- (2) Slender end-capped continuous white backpack bar + feathered td2_pack_sheen image
     local bp_t = { now = 62.0, avatar = 202, weapon = 1, valid_hp = true, health = 0.9,
         rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
         pack_bar = { type = 'shield', fill = 0.80, low = false, recharging = false } }
     C.reduce_motion = false
     R.dirty = true; R.hud(bp_t)
-    bp_t.now = 62.0 + (3.8 - (62.0 % 3.8)) + 0.25 -- exact mid-sweep frame
+    bp_t.now = 62.0 + (4.2 - (62.0 % 4.2)) + 0.34 -- mid-sweep frame
     R.dirty = true; R.hud(bp_t)
-    local white_bar, sweep_dark, sweep_blade = 0, false, false
+    local white_bar, end_caps, sheen_img, grey_brick = 0, 0, false, false
     for _, d in ipairs(R.canvas.draws) do
-        if d.kind == 'rect' and math.abs(d.y - R.LAY.pack_y) < 0.05 and d.color then
-            if d.color[1] == 255 and d.color[2] == 255 and d.color[3] == 255 and (d.color[4] or 0) >= 240 and d.w > R.LAY.bar_w * 0.5 then
+        if d.kind == 'rect' and d.color then
+            if math.abs(d.y - (R.LAY.pack_y + 0.9 * R.LAY.s)) < 0.1 and d.color[1] == 255 and d.color[2] == 255 and d.color[3] == 255 and (d.color[4] or 0) >= 240 and d.w > R.LAY.bar_w * 0.5 then
                 white_bar = white_bar + 1
-            elseif d.color[1] == 26 and d.color[2] == 36 and d.color[3] == 44 and (d.color[4] or 0) > 80 then
-                sweep_dark = true
-            elseif d.color[1] == 200 and d.color[2] == 246 and d.color[3] == 255 and (d.color[4] or 0) > 100 then
-                sweep_blade = true
+            elseif math.abs(d.y - (R.LAY.pack_y - 0.8 * R.LAY.s)) < 0.2 and d.w <= 2 and d.color[1] == 255 and d.color[2] == 255 and d.color[3] == 255 and (d.color[4] or 0) >= 200 then
+                end_caps = end_caps + 1
+            elseif d.color[1] == 26 and d.color[2] == 36 and d.color[3] == 44 then
+                grey_brick = true
             end
+        elseif d.kind == 'image' and d.name == 'mods/local/division_hud/img/td2_pack_sheen' and d.color and (d.color[4] or 0) > 80 then
+            sheen_img = true
         end
     end
     assert(white_bar == 1, 'backpack bar must be 1 continuous solid white rect, got ' .. white_bar)
-    assert(sweep_dark and sweep_blade, 'backpack bar scan sweep (dark trough + cyan-white blade) missing')
+    assert(end_caps == 2, 'backpack bar must have 2 crisp 1px vertical end-caps, got ' .. end_caps)
+    assert(sheen_img and not grey_brick, 'backpack bar must use feathered td2_pack_sheen (no grey brick rect)')
 
-    -- (4) Enemy low-HP fill stays pure WHITE (heavy) / ORANGE (normal), red ONLY on damage-loss trail
-    for _, spec in ipairs({ { 2000, 255, 255, 255 }, { 400, 242, 142, 23 } }) do
+    -- (3) Fig.2 tier-colored unsegmented solid enemy HP bars + narrow 6-seg weakpoint bar (hidden when nil)
+    for _, spec in ipairs({
+        { 400, 208, 69, 62, 0.5 },    -- normal #D0453E with weakpoint bar
+        { 750, 155, 107, 232, nil },  -- elite #9B6BE8 WITHOUT weakpoint bar
+        { 2000, 229, 184, 66, 0.65 }, -- heavy #E5B842 with weakpoint bar
+    }) do
         R.reset(); R.begin(1920)
         local es = { now = 65.0, avatar = 203, weapon = 1, valid_hp = true, health = 0.9,
             rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
-            enemies = { { key = 9, name = 'LOW', name_en = 'LOW', sx = 960, sy = 380,
-                hp = math.floor(spec[1] * 0.55), max = spec[1], frac = 0.55 } } }
+            enemies = { { key = 9, name = 'TEST', name_en = 'TEST', sx = 960, sy = 380,
+                hp = math.floor(spec[1] * 0.55), max = spec[1], frac = 0.55, zone_frac = spec[5] } } }
         R.dirty = true; R.hud(es)
-        es.now = 65.12
-        es.enemies[1].hp = math.floor(spec[1] * 0.18)
-        es.enemies[1].frac = 0.18
-        R.hud(es)
-        -- Advance past 0.085s hit flash while still inside 0.20s damage-loss hold window
-        es.now = 65.22
-        R.hud(es)
-        local has_clean_fill, has_red_fill, has_red_trail = false, false, false
+        es.now = 65.12; es.enemies[1].hp = math.floor(spec[1] * 0.18); es.enemies[1].frac = 0.18; R.hud(es)
+        es.now = 65.22; R.hud(es)
+        local solid_cnt, has_tier_col, wp_visible = 0, false, 0
         for _, d in ipairs(R.canvas_target.draws) do
             if d.kind == 'rect' and d.color and (d.color[4] or 255) > 100 then
-                if d.color[1] == spec[2] and d.color[2] == spec[3] and d.color[3] == spec[4] then has_clean_fill = true end
-                if d.color[1] == 208 and d.color[2] == 48 and d.color[3] == 38 then
-                    has_red_trail = true
-                    if d.x <= 960 - 60 and d.w > 0 and d.y == d.y then has_red_fill = false end
+                if d.color[1] == spec[2] and d.color[2] == spec[3] and d.color[3] == spec[4] and d.h >= 3 then
+                    has_tier_col = true; solid_cnt = solid_cnt + 1
+                elseif d.color[1] == 246 and d.color[2] == 238 and d.color[3] == 206 and d.h <= 2.6 then
+                    wp_visible = wp_visible + 1
                 end
             end
         end
-        assert(has_clean_fill and has_red_trail and not has_red_fill,
-            'enemy low HP must keep clean fill + red damage-loss trail for max=' .. spec[1])
+        assert(has_tier_col and solid_cnt == 1, 'enemy HP must be 1 unsegmented tier-colored bar for max=' .. spec[1] .. ' got=' .. solid_cnt)
+        if spec[5] then
+            assert(wp_visible >= 1 and wp_visible <= 6, 'weakpoint bar must render <=6 visible segs, got ' .. wp_visible)
+        else
+            assert(wp_visible == 0, 'weakpoint bar must stay strictly hidden when zone_frac is nil')
+        end
     end
 
-    -- (5) Lively motion() + micro-parallax + reduce_motion zeroes
+    -- (4) strikes == {} empty table STILL triggers Arc.detect_throw_kind throw arc!
     R.reset(); R.begin(1920)
-    C.reduce_motion, C.waist_motion, C.waist_strength = false, true, 1.0
+    local prev_sr = rawget(_G, 'stingray')
+    local detect_calls = 0
+    _G.stingray = {
+        Unit = {
+            animation_find_variable = function(u, n) return (n == 'weapon_selected') and 7 or nil end,
+            animation_get_variable = function(u, idx)
+                detect_calls = detect_calls + 1
+                return idx == 7 and 41 or nil
+            end,
+        },
+    }
+    C.throw_arc = true
+    local arc_s = { now = 66.0, avatar = 205, avatar_unit = 'u1', in_mission = true, ui_open = false, settled = true,
+        valid_hp = true, health = 0.9, rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        strikes = {}, position = { x = 0, y = 0, z = 0 }, forward = { x = 0, y = 1, z = 0 }, velocity = { x = 0, y = 0, z = 0 },
+        project_fn = function(x, y, z) local dd = y + 4; return dd > 0.5 and (960 + x * 460 / dd) or nil, dd > 0.5 and (560 - (z - 1.1) * 460 / dd) or nil, dd end }
+    R.dirty = true; R.hud(arc_s)
+    _G.stingray = prev_sr
+    local has_arc_orange = false
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'line' and d.color and d.color[1] == 233 and d.color[2] == 130 and d.color[3] == 49 then
+            has_arc_orange = true; break
+        end
+    end
+    assert(detect_calls >= 1 and has_arc_orange, 'empty strikes={} must NOT suppress Arc.detect_throw_kind throw arc!')
+
+    -- (5) Hitmarker anchored to fixed cross_x/cross_y (NEVER chases dynamic ret_x/ret_y)
+    R.reset(); R.begin(1920)
+    C.hitmarker = true
+    local hm_s = { now = 67.0, avatar = 206, weapon = 1, valid_hp = true, health = 0.9,
+        rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        cross_x = 960, cross_y = 540, ret_x = 1320, ret_y = 310,
+        hitm = { kind = 'kill', t0 = 66.96 } }
+    R.dirty = true; R.hud(hm_s)
+    local near_center, near_ret = 0, 0
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'line' and d.color and d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72 then
+            if math.abs(d.x - 960) < 40 and math.abs(d.y - 540) < 40 then near_center = near_center + 1 end
+            if math.abs(d.x - 1320) < 40 and math.abs(d.y - 310) < 40 then near_ret = near_ret + 1 end
+        end
+    end
+    assert(near_center >= 4 and near_ret == 0, 'hitmarker must stay at fixed cross_x/cross_y, not ret_x/ret_y')
+
+    -- (6) Torso/limb sub-part must not overwrite main enemy name or produce bare part title
+    assert(R.is_part_only_name('torso') and R.is_part_only_name('Left Leg') and R.is_part_only_name('躯干'))
+    assert(not R.is_part_only_name('BILE TITAN') and not R.is_part_only_name('强袭虫'))
+
+    -- (7) & (8) Frosted etched crimson threat banner + Fig.2 pulse 4-corner lock brackets + 1px stems + manual_trigger
+    R.reset(); R.begin(1920); P3.reset()
+    assert(P3.manual_trigger(68.0, 5, true) == true)
+    local ps = { now = 68.30, avatar = 207, weapon = 1, valid_hp = true, health = 0.9,
+        rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        pulse_entities = {
+            { x = -3, y = 12, z = 0.6, max_health = 300, dist = 12, t = 68.30 },
+            { x = 0, y = 14, z = 0.8, max_health = 750, dist = 14, t = 68.30 },
+            { x = 3, y = 16, z = 1.0, max_health = 2200, dist = 16, t = 68.30 },
+        },
+        project_fn = function(x, y, z) local dd = y + 4; return 960 + x * 460 / dd, 560 - (z - 1.1) * 460 / dd, dd end }
+    R.dirty = true; R.hud(ps)
+    local has_banner_glass, has_banner_tint, has_stem, has_bracket_gold, max_wave_a = false, false, false, false, 0
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'image' and d.name == 'mods/local/division_hud/img/td2_body' then has_banner_glass = true end
+        if d.kind == 'image' and (d.name == 'mods/local/division_hud/img/td2_pulse_scan' or d.name == 'mods/local/division_hud/img/td2_radial_grid') and d.color then
+            if (d.color[4] or 0) > max_wave_a then max_wave_a = d.color[4] or 0 end
+        end
+        if d.kind == 'rect' and d.color and d.color[1] == 178 and d.color[2] == 44 and d.color[3] == 46 then
+            assert((d.color[4] or 0) <= 140, 'crimson banner tint must stay frosted/translucent, alpha=' .. tostring(d.color[4]))
+            has_banner_tint = true
+        end
+        if d.kind == 'line' and d.color then
+            if d.color[1] == 229 and d.color[2] == 184 and d.color[3] == 66 then has_bracket_gold = true end
+            if d.opts and math.abs(d.x - d.opts[1]) < 0.1 and math.abs(d.y - d.opts[2]) > 14 then has_stem = true end
+        end
+    end
+    assert(has_banner_glass and has_banner_tint, 'threat banner must use td2_body frosted glass + translucent crimson tint')
+    assert(has_bracket_gold and has_stem, 'pulse must render Fig.2 4-corner lock brackets and crisp 1px vertical stem')
+    assert(max_wave_a > 0 and max_wave_a <= 78, 'dual-wave pulse alpha out of range: ' .. tostring(max_wave_a))
+
+    -- (9) World-anchor follow mode + locked/reduce_motion zeroing + edge clamp
+    R.reset(); R.begin(1920)
+    C.reduce_motion, C.waist_motion, C.waist_strength, C.follow_mode = false, true, 1.0, 'world'
     local ms = { now = 70.0, avatar = 204, weapon = 1, valid_hp = true, health = 0.9,
         rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
         position = { x = 0, y = 0, z = 0 }, forward = { x = 0, y = 1, z = 0 }, aiming = false }
     R.dirty = true; R.hud(ms)
     local x0 = R.LAY.x
-    ms.now = 70.06
-    ms.forward = { x = 0.45, y = 0.89, z = 0.1 }
-    ms.position = { x = 0, y = 0, z = 0 }
-    R.hud(ms)
-    ms.now = 70.12
-    ms.forward = { x = 0.78, y = 0.62, z = 0.15 }
-    R.hud(ms)
-    assert(math.abs(R.LAY.x - x0) >= 6, 'motion() must feel noticeably lively when turning, delta=' .. tostring(R.LAY.x - x0))
-    C.reduce_motion = true
-    R.hud(ms)
+    ms.now = 70.12; ms.world_anchor_x = x0 + 95; ms.world_anchor_y = R.LAY.y - 40; R.hud(ms)
+    ms.now = 70.24; R.hud(ms)
+    assert(R.LAY.x > x0 + 8 and R.LAY.x + R.LAY.total_w <= 1915, 'world anchor must smoothly track and clamp on-screen')
+    local prev_fm = C.follow_mode
+    C.follow_mode = 'locked'; R.hud(ms)
+    assert(R.LAY.x == x0 and R.LAY.par_x == 0, 'follow_mode=locked must lock panel stationary')
+    C.follow_mode = prev_fm
+    C.reduce_motion = true; R.hud(ms)
     assert(R.LAY.par_x == 0 and R.LAY.par_y == 0, 'reduce_motion must zero parallax')
     C.reduce_motion = false
 
-    -- (6) RawData 1.007.200 objective armor_set IDs & weakspot hashes
+    -- (10) One-shot unknown stratagem logger
+    if type(hud.stratagem_icons) == 'table' then
+        local seen = {}
+        hud.stratagem_icons.reset_unknown_log()
+        hud.stratagem_icons.on_unknown = function(info) seen[#seen + 1] = info end
+        hud.stratagem_icons.resolve({ name = 'shield_breaker_live_test', type = 999 })
+        hud.stratagem_icons.resolve({ name = 'shield_breaker_live_test', type = 999 })
+        assert(#seen == 1 and seen[1].type == 999, 'on_unknown must fire exactly once per unknown key')
+    end
+
+    -- (11) RawData 1.007.200 objective armor_set IDs & weakspot hashes
     assert(A.armor_boost(1010744048) == 1.3 and A.armor_boost(-622549180) == 1.3)
     assert(A.armor_boost(1247043334) == 1.2 and A.armor_boost(-972263315) == 1.2)
     assert(R.WEAKSPOT_HASHES['2354409673'] and R.WEAKSPOT_HASHES['2601604451'] and R.WEAKSPOT_HASHES['2976822860'])
@@ -2157,7 +2256,7 @@ do
     R.reset()
 end
 
--- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.1 TD2 features.
+-- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.2 TD2 features.
 screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
 C.scale = 0.744
 C.hud_off_x, C.hud_off_y = 0, 0
@@ -2199,10 +2298,10 @@ state = {
     pulse_banner_t0 = 9.45,
     pulse_count = 9,
     pulse_entities = {
-        { x = -4.2, y = 12, z = 0.6, t = 10.0 },
-        { x = -1.6, y = 14, z = 0.8, t = 10.0 },
-        { x = 2.4, y = 15, z = 0.5, t = 10.0 },
-        { x = 5.1, y = 16, z = 0.7, t = 10.0 },
+        { x = -4.2, y = 12, z = 0.6, max_health = 320, dist = 12, t = 10.0 },
+        { x = -1.6, y = 14, z = 0.8, max_health = 780, dist = 14, t = 10.0 },
+        { x = 2.4, y = 15, z = 0.5, max_health = 2200, dist = 16, t = 10.0 },
+        { x = 5.1, y = 16, z = 0.7, max_health = 400, dist = 18, t = 10.0 },
     },
     throw_arc = { pts = p_arc_pts, land = p_arc_pts[#p_arc_pts], dist = 5.0 },
     strikes = {
@@ -2223,7 +2322,11 @@ state = {
     },
     hitm = { kind = 'weakspot', t0 = 10.22 },
     enemies = {
-        { key = 2, name = '重装构筑泰坦', name_en = 'BILE TITAN', sx = 960, sy = 380, hp = 1320, max = 2200, frac = 0.60 },
+        { key = 2, name = '重装构筑泰坦', name_en = 'BILE TITAN', sx = 960, sy = 340, hp = 1320, max = 2200, frac = 0.60, zone_frac = 0.68 },
+    },
+    overhead = {
+        { key = 3, name = '精英破坏者', name_en = 'DEVASTATOR', sx = 720, sy = 410, hp = 520, max = 780, frac = 0.67, zone_frac = 0.45 },
+        { key = 4, name = '标准突击兵', name_en = 'TROOPER', sx = 500, sy = 455, hp = 180, max = 320, frac = 0.56 },
     },
     damage = {
         { t = '42', x = 1138, y = 606, c = { 244, 244, 242 }, a = 240, s = 22, glyph = true },
@@ -2245,19 +2348,19 @@ state = {
     latency = { local_host = false, rows = { { ms = 307 } } },
 }
 render(10.0)
--- Simulate stim falling edge (blue bar) + slot 1 becoming ready + enemy hit at 11.46 -> 11.62 (0.16s after hit: past 0.085s gold flash, inside 0.20s red loss hold!)
+-- Simulate stim falling edge (blue bar) + slot 1 becoming ready + enemy hit at 12.74 -> 12.90 (0.16s after hit, 0.30s mid feathered pack sheen sweep!)
 state.stims = 3
 state.stratagems[1].ready = true
-render(11.35)
+render(12.60)
 state.enemies[1].hp = 484
 state.enemies[1].frac = 0.22
-render(11.46)
--- At now = 11.62, (11.62 % 3.80) = 0.22s -> right in the center of the 0.55s dark-trough + cyan-white blade scan!
-state.pulse_wave_t0 = 11.50
-state.pulse_banner_t0 = 11.05
-state.hitm = { kind = 'weakspot', t0 = 11.56 }
-state.place = { kind = 6, name = '防空导弹站', start = 11.00, x = 42, y = 0, z = 0 }
+render(12.74)
+state.pulse_wave_t0 = 12.74
+state.pulse_banner_t0 = 12.25
+for _, pe in ipairs(state.pulse_entities) do pe.t = 12.90 end
+state.hitm = { kind = 'weakspot', t0 = 12.84 }
+state.place = { kind = 6, name = '防空导弹站', start = 12.20, x = 42, y = 0, z = 0 }
 state.caption.t = 1.15
-base, labels, target, top = render(11.62)
+base, labels, target, top = render(12.90)
 return { base.draws, labels.draws, target.draws, top.draws }
 
