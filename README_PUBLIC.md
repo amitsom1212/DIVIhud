@@ -1,4 +1,4 @@
-# DIVIhud 2.8.3 (Public Edition)
+# DIVIhud 2.8.5 (Public Edition)
 
 Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, slender end-capped continuous white backpack rail with feathered glass sheen, dynamic stratagem ready pulses, Fig.2-styled tier-colored unsegmented enemy HP bars (red/purple/gold) with a narrow 6-segment weakpoint bar above, refined center-anchored 5-level TD2 hitmarkers with diamond weakspot X, 4-color floating damage column, frosted crimson threat banner & dual-wave amber pulse scan with 4-corner lock brackets + 1px stems, non-bounce throw arc estimate & `D.strikes()` markers, Stingray bone world-anchor follow with 2-4px parallax, and a 6-namespace SHD tactical voice channel.
 
@@ -10,6 +10,12 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 - **HD2 Data Hub `0.7.5`**
 - Pure Lua 5.1 runtime (no LuaJIT / `ffi` / `bit` / `PhysicsWorld.raycast`); EAC-compatible MDL3 addon packaging
 - Enable only one HUD overlay mod at a time
+
+## Highlights (2.8.5)
+
+- **Projection & Backface Alignment + Holo Lock Backing**: Unified `M3.project_fn` with `enemy_bar_screen` (`depth > 0.5` culling + `NaN/Inf` guard + `* M3.px, * M3.py` reference pixel conversion), plus restrained translucent holo backing inside Fig.2 4-corner lock brackets.
+- **Enemy Codename Guard & Hitmarker Anchor Switch**: Auto-built `ENEMY_SEM_ZH` tail lookup (`charger_tier2` never leaks raw codename); added `Hitmarker Anchor` (`Fixed Screen Center` default / `Follow Reticle`).
+- **`scan_root` Hidden Modes & TD2 Holo Additions**: Unlocked `mode 0.01` 3D enemy ground lock rings (`pulse_3d_rings`) and `mode -20` vertical holo beacons (`holo_pillars`) at 0 extra shader bytes; added stratagem holo pillar + dual caution rings + countdown, crosshair aim-point rangefinder (`rangefinder`), and pure Lua ground compass ring (`ground_compass`).
 
 ## Highlights (2.8.3)
 

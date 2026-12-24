@@ -21,7 +21,7 @@ def verify_archive(path, font_profile="borda"):
     original_manifest = json.loads(base["manifest.json"])
     manifest = json.loads(release["manifest.json"])
     assert UUID(manifest["Guid"]) == UUID(original_manifest["Guid"])
-    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 18
+    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 19
     assert "DIVIhud" in manifest["Name"] and VERSION in manifest["Name"]
     assert "licenses/MITNC-1.0.txt" in release, "Both builds must ship licenses/MITNC-1.0.txt"
     mitnc_text = release["licenses/MITNC-1.0.txt"].decode("utf-8")
@@ -265,7 +265,8 @@ def verify_lua(src, names, font_profile="borda"):
     test_source = src.rstrip().removesuffix("return M") + (
         "return {mod=M, renderer=M3, cfg=CFG, register=register_settings, "
         "lookup=StratagemIcons.resolve, stratagem_icons=StratagemIcons, refresh_stratagems=refresh_stratagems, "
-        "places=Places, cue=Cue, guard=M3.guard, pulse=M3.pulse, arc=M3.arc, draw=draw, state=S, "
+        "enemy_name=enemy_name, "
+        "places=Places, cue=Cue, guard=M3.guard, pulse=M3.pulse, scan3d=M3.scan3d, arc=M3.arc, draw=draw, state=S, "
         "stratagem_called=on_stratagem_called, mission_started=on_mission_started, "
         "mission_ended=Cue.on_mission_ended, "
         "bughole_destroyed=on_bughole_destroyed, kill_attributed=on_kill_attributed, "

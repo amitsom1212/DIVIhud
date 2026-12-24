@@ -127,6 +127,8 @@ local CFG = {
     pulse_3d_strength = 3.8,
     pulse_3d_rings = true,
     holo_pillars = true,
+    rangefinder = true,
+    ground_compass = true,
     warn_badge = true,
     stim_blue_dur = 4.0,
     landmarks = true,
@@ -141,8 +143,9 @@ local CFG = {
     -- [0.15.27] 血条 / 战备监控 上下互换。false = 默认（血条在上、战备在下）；true = 战备在上、血条在下。
     -- 只影响主 HUD 右侧的排布，G·V 与补给行位置不动。设置页「血条/战备互换位置」开关。
     swap_health_strat = false,
-    -- 载具血条（0.14.15）：位置直接抄 DRIVER HUD 的 FRV 锚点，不跟主 HUD 走。
-    -- x/y 都是「屏幕比例」（0=左/上，1=右/下），宽度/高度是 1080p 参考像素。
+    -- 载具血条（0.14.15；2.8.5 Slice E 预留规格）：
+    -- [2.8.6 规划] 绝不锚在高速车体上（避免剧烈鬼畜）；后续统一固定在「屏幕中间偏左下」，
+    -- 继承 DIVIhud 轻柔弹簧随动 + 2.6.3 蚀刻磨砂玻璃风格；真实 userdata 玩家绑定亦单列至 2.8.6。
     vehicle = {
         -- !! 0.14.16 默认关闭：0.14.14/15 的原生读取在落地后 3 秒把游戏打崩过
         -- （日志里一条 vehicle: 都没有，说明死在 game_object_field_batched 之类的调用上）。
@@ -2067,6 +2070,31 @@ local function draw_combat(state)
 
     reticle(state)
     hitmarker(state)
+    -- 2.8.5 Slice C: Minimalist crosshair aim-point rangefinder (e.g. 39.5m / 39.5 米)
+    if CFG.rangefinder ~= false and not state.ui_open then
+        local ar = state.aim_raw
+        if type(ar) == 'table' and ar.camera_hit == true then
+            local pt = ar.impact or ar.camera_point
+            local ori = state.position or ar.camera
+            if type(pt) == 'table' and type(ori) == 'table' then
+                local px, py, pz = tonumber(pt.x), tonumber(pt.y), tonumber(pt.z)
+                local ox, oy, oz = tonumber(ori.x), tonumber(ori.y), tonumber(ori.z)
+                if px and py and pz and ox and oy and oz then
+                    local dx, dy, dz = px - ox, py - oy, pz - oz
+                    local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                    if d > 0.5 and d < 500 then
+                        local s = M3.s or 1
+                        local rx, ry = M3.sw * 0.5 + 22 * s, M3.sh * 0.5 + 18 * s
+                        if CFG.ui_lang == 'en' then
+                            Waist.glyph(string.format('%.1fm', d), rx, ry, 10.5 * s, { 232, 238, 242 }, 205, 'left', nil, true)
+                        else
+                            text(string.format('%.1f 米', d), rx, ry, 10.5 * s, { 232, 238, 242 }, 205, 'left')
+                        end
+                    end
+                end
+            end
+        end
+    end
 end
 
 function M3.waist_label_same(state, g)
@@ -2155,7 +2183,8 @@ function M3.arc_draw(state, g)
             end
         end
     end
-    if not has_strikes and not arc_data then return end
+    local do_compass = (CFG.ground_compass ~= false and state.in_mission and not state.ui_open and type(state.position) == 'table')
+    if not has_strikes and not arc_data and not do_compass then return end
 
     local s = g and g.s or M3.s or 1
     local obs = {}
@@ -2188,6 +2217,9 @@ function M3.arc_draw(state, g)
     end
     if arc_data then
         M3.guard.run('arc_throw', Arc.draw_throw, ctx, arc_data, obs)
+    end
+    if do_compass and type(Arc.draw_compass) == 'function' then
+        M3.guard.run('arc_compass', Arc.draw_compass, ctx, state.position, obs, CFG.ui_lang or 'bi')
     end
 end
 
@@ -2742,7 +2774,7 @@ end
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.8.4', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.5', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -2839,6 +2871,8 @@ local OPT = {
         pulse_test = 'division_hud.pulse_test',
         pulse_alpha = 'division_hud.pulse_alpha',
         throw_arc = 'division_hud.throw_arc',
+        rangefinder = 'division_hud.rangefinder',
+        ground_compass = 'division_hud.ground_compass',
         landmarks = 'division_hud.landmarks',
         landmark_range = 'division_hud.landmark_range',
         reduce_motion = 'division_hud.reduce_motion',
@@ -3126,6 +3160,12 @@ local function register_settings()
     reg('throw_arc', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Throw Arc & Strikes (Est.)' or '投掷抛物线与打击预测（估算）',
         description=EN_MENU and 'Basic non-bounce throw arc estimate (for reference only) and D.strikes() landing markers.' or '基础无弹跳投掷抛物线估算（仅供参考）与 D.strikes() 落点/飞鹰航线预测。' })
+    reg('rangefinder', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Crosshair Rangefinder' or '准星测距',
+        description=EN_MENU and 'Show compact aim-point distance (e.g. 39.5m) next to the reticle using HD2Data aim.' or '在准星右下方显示指向点精确距离（如 39.5 米），无命中点时自动隐藏。' })
+    reg('ground_compass', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Ground Compass Ring' or '脚底罗盘环',
+        description=EN_MENU and 'Project a subtle ground compass tick ring (N/E/S/W) around the player feet.' or '在角色脚下投射极细低饱和琥珀/冷白方位刻度环（北/东/南/西）。' })
     reg('voice_mode', { type='choice', choices=EN_MENU and {'Off','SFX Only','TD2 ISAC'} or {'关闭','仅提示音','全境2 ISAC'}, default=3, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Voice Mode' or '语音模式',
         description=EN_MENU and 'Select muted, SFX only, or full TD2 ISAC tactical voice playback (requires MDL3.audio).' or '选择关闭、仅播放短提示音，或启用全境封锁2原声 ISAC 场景语音。' })
@@ -3433,7 +3473,7 @@ local function register_settings()
     end
     for _,key in ipairs({'ui_lang','immersive','edge_strength','voice_mode','voice_volume','cue_volume',
         'manny_easter','manny_chatter','radio_ext','easter_banter','easter_freq',
-        'jammer_alert','comms_subtitles','hitmarker','warn_badge','pulse_scan','pulse_3d','pulse_3d_rings','holo_pillars','pulse_alpha','throw_arc',
+        'jammer_alert','comms_subtitles','hitmarker','warn_badge','pulse_scan','pulse_3d','pulse_3d_rings','holo_pillars','pulse_alpha','throw_arc','rangefinder','ground_compass',
         'signal_loss','landmarks','landmark_range','reduce_motion','double_time','anchor_assist'}) do bind_terminal(key) end
     watch('latency_pos', function(v)
         if CFG.latency then CFG.latency.pos = latency_pos_choice(v, CFG.latency.pos or 'safe') end

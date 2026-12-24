@@ -1,4 +1,4 @@
-"""Build Arsenal ZIPs for DIVIhud 2.8.3 (authorized HolographicHUD scan_root 3D scan wave + 2D fallback + MITNC-1.0)."""
+"""Build Arsenal ZIPs for DIVIhud 2.8.5 (projection fix, enemy tail lookup, hitmarker anchor, scan3d hidden modes, strat beam, rangefinder & ground compass)."""
 import argparse
 import hashlib
 import importlib.util
@@ -17,8 +17,8 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.4.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.4-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.5.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.5-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
@@ -29,7 +29,7 @@ HOLOHUD_PATCH0 = get_path(
 )
 SCAN3D_MATERIAL_ID = 0x1A546173117E32AD  # content/HolographicHUD/material/scan_root (authorized 2026-12-24 by Ahkmenrah)
 MOD = "mods/local/division_hud"
-VERSION = "2.8.4"
+VERSION = "2.8.5"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -256,7 +256,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     if scan3d_res is not None:
         patched, gpu = append_extra_resources(patched, gpu, [scan3d_res])
     manifest = json.loads(base["manifest.json"])
-    manifest["Version"] += 18
+    manifest["Version"] += 19
     mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
     holo_auth_bytes = (ROOT / "licenses" / "HolographicHUD-scan-shader-AUTH.txt").read_bytes()
     if profile == "ofl":
@@ -280,6 +280,22 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
         )
         changelog_en = (
             f"# {VERSION} (DIVIhud Public)\n\n"
+            "- **[P0 Fix] Projection & Backface Culling Alignment**: Unified `M3.project_fn` with `enemy_bar_screen` + `enemy_card` "
+            "(strict `depth > 0.5` culling, `NaN/Inf` guard, and physical-to-`1920x1080` reference pixel conversion `* M3.px, * M3.py`), "
+            "fixing misplaced pulse lock brackets at 1440p/ultrawide and behind-camera mirroring. Added subtle translucent holo backing "
+            "inside Fig.2 4-corner lock brackets.\n"
+            "- **[P0 Fix] `scan3d` Diagnostics & Daylight Visibility**: Added one-shot forced logs (`initialized` / `unavailable` / "
+            "`first trigger` / `skipped`), `cam_pos` fallback for `me_pos`, `3D Scan Wave Intensity` slider (`pulse_3d_strength`, default `3.8`), "
+            "and `Manual Pulse Test` trigger (`pulse_test`).\n"
+            "- **[P1 Fix] Enemy Codename Guard**: Auto-built `ENEMY_SEM_ZH` tail lookup (`charger_tier2` -> localized name / friendly EN title) "
+            "and blocked raw internal codenames & bare body-part labels.\n"
+            "- **[P1] Hitmarker Anchor Switch**: Added `Hitmarker Anchor` (`hitmarker_anchor`: `Fixed Screen Center` default / `Follow Reticle`).\n"
+            "- **[Slice A] `scan_root` 0-Extra-Byte Hidden Modes**: Unlocked `mode 0.01` tier-colored 3D ground lock rings (`pulse_3d_rings`) "
+            "and `mode -20` amber/cool-white vertical holo pillars (`holo_pillars`) sharing the exact same authorized material.\n"
+            "- **[Slice B/C/D] Restrained TD2 Holo Additions**: Stratagem vertical holo pillar + dual caution rings + `MM:SS` countdown; "
+            "crosshair aim-point rangefinder (`rangefinder`, e.g. `39.5m`); pure Lua 2D ground compass tick ring (`ground_compass`, `N/E/S/W`).\n"
+            "- **[Slice E]** Reserved `CFG.vehicle` spec for `2.8.6` (fixed lower-left screen anchor, never chassis-locked).\n\n"
+            "# 2.8.4 (DIVIhud Public)\n\n"
             "- **[P0 Crash Hotfix]** Fixed instant native C++ crash on mission load introduced in `2.8.2` (and inherited by `2.8.3`). "
             "`HD2Data` `player.unit` is an integer ID, NOT a Stingray `Unit` userdata; passing it to `Unit.node` / `Unit.world_pose` "
             "or `Unit.animation_find_variable` / `animation_get_variable` caused an unrecoverable engine crash that `pcall` cannot catch. "

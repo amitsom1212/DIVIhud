@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.8.4' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.5' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -2280,7 +2280,127 @@ do
     R.reset()
 end
 
--- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.2 TD2 features.
+-- 2.8.5 regression suite:
+--   1) M3.project_fn 2560x1440 (px=0.75, py=0.75) scaling + depth <= 0.5 backface culling
+--   2) Pulse Fig.2 4-corner bracket translucent holo backing (alpha 42-62)
+--   3) enemy_name tail lookup for charger_tier2 + internal codename blocking
+--   4) hitmarker_anchor dual-mode switch ('fixed' screen center default vs 'reticle')
+--   5) scan3d hidden modes (0.01 enemy ground rings & -20 vertical holo pillars) + one-shot logs
+--   6) Slice B stratagem holo pillar + countdown, Slice C rangefinder, Slice D ground compass
+do
+    -- (1) 2560x1440 reference coordinate scaling & behind-camera culling
+    local S = hud.state
+    local prev_sr, prev_cam, prev_fwd, prev_sc = rawget(_G, 'stingray'), S.aim_cam, S.aim_fwd, screen
+    screen = { w = 1920, h = 1080, pixel_w = 2560, pixel_h = 1440 }
+    R.reset(); R.begin(2560)
+    assert(math.abs(R.px - 0.75) < 1e-4 and math.abs(R.py - 0.75) < 1e-4)
+    _G.stingray = {
+        Application = { main_world = function() return 'mw' end },
+        World = { units_by_resource = function() return { 'cam_u' } end },
+        Unit = { camera = function() return 'cam' end },
+        Vector3 = function(x, y, z) return { x = x, y = y, z = z } end,
+        Camera = { world_to_screen = function(_, v) return { x = 1600, y = 400 } end },
+    }
+    S.aim_cam = { x = 0, y = 0, z = 1 }
+    S.aim_fwd = { x = 0, y = 1, z = 0 }
+    S.hud_world, S.hud_world_t = 'mw', (S.now or 0) - 10
+    S.cam_cache, S.cam_frame = nil, nil
+    local rx, ry, dep = R.project_fn(0, 20, 1)
+    assert(rx and ry and math.abs(rx - 1200) < 0.01 and math.abs(ry - 300) < 0.01 and math.abs(dep - 20) < 0.01,
+        'project_fn must scale physical 2560x1440 -> 1920x1080 ref px, got ' .. tostring(rx) .. ',' .. tostring(ry))
+    assert(R.project_fn(0, -5, 1) == nil, 'project_fn must cull behind-camera depth <= 0.5')
+    _G.stingray, S.aim_cam, S.aim_fwd, screen = prev_sr, prev_cam, prev_fwd, prev_sc
+    S.cam_cache = nil
+    R.reset(); R.begin(1920)
+
+    -- (2) Pulse Fig.2 bracket translucent holo backing tile check
+    local P3 = hud.pulse
+    P3.reset()
+    local pb_s = { now = 80.0, avatar = 301, weapon = 1, valid_hp = true, health = 0.9,
+        rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        pulse_entities = { { x = 0, y = 12, z = 0.6, max_health = 2200, dist = 12, t = 80.0 } },
+        project_fn = function() return 960, 400, 12 end }
+    R.dirty = true; R.hud(pb_s)
+    local has_backing = false
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'rect' and d.color and d.color[1] == 229 and d.color[2] == 184 and d.color[3] == 66 then
+            local a = d.color[4] or 0
+            if a >= 40 and a <= 62 and d.w >= 8 and d.h >= 8 then has_backing = true end
+        end
+    end
+    assert(has_backing, 'pulse 4-corner bracket must include translucent holo backing (alpha 42-62)')
+
+    -- (3) Enemy tail lookup for charger_tier2 & internal codename blocking
+    C.ui_lang = 'bi'
+    assert(hud.enemy_name({ name = 'charger_tier2' }) == '巨兽级强袭虫', 'charger_tier2 must map to 巨兽级强袭虫')
+    assert(hud.enemy_name({ display_name = 'charger_tier2' }) == '巨兽级强袭虫')
+    assert(hud.enemy_name({ name = 'unknown_bot_variant_99' }) == '敌人', 'unknown codename must not leak raw')
+    assert(hud.enemy_name({ name = 'torso' }) == '敌人', 'torso must not leak')
+    C.ui_lang = 'en'
+    assert(hud.enemy_name({ name = 'charger_tier2' }) == 'CHARGER', 'EN mode must format charger_tier2 cleanly')
+    assert(hud.enemy_name({ name = 'torso' }) == 'HOSTILE')
+    C.ui_lang = 'bi'
+
+    -- (4) hitmarker_anchor dual-mode switch ('fixed' screen center vs 'reticle')
+    R.reset(); R.begin(1920)
+    C.hitmarker = true; C.hitmarker_anchor = 'fixed'
+    local ha_s = { now = 81.0, avatar = 302, weapon = 1, valid_hp = true, health = 0.9,
+        rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        cross_x = 1220, cross_y = 320, ret_x = 1320, ret_y = 280,
+        hitm = { kind = 'kill', t0 = 80.96 } }
+    R.dirty = true; R.hud(ha_s)
+    local at_mid, at_ret = 0, 0
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'line' and d.color and d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72 then
+            if math.abs(d.x - 960) < 40 and math.abs(d.y - 540) < 40 then at_mid = at_mid + 1 end
+            if math.abs(d.x - 1320) < 40 and math.abs(d.y - 280) < 40 then at_ret = at_ret + 1 end
+        end
+    end
+    assert(at_mid >= 4 and at_ret == 0, 'hitmarker_anchor=fixed must stay dead-center even when cross_x/ret_x move')
+    C.hitmarker_anchor = 'reticle'
+    R.dirty = true; R.hud(ha_s)
+    local at_ret2 = 0
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'line' and d.color and d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72 then
+            if math.abs(d.x - 1320) < 40 and math.abs(d.y - 280) < 40 then at_ret2 = at_ret2 + 1 end
+        end
+    end
+    assert(at_ret2 >= 4, 'hitmarker_anchor=reticle must track ret_x/ret_y')
+    C.hitmarker_anchor = 'fixed'
+
+    -- (5) Slice A scan_root 0-byte hidden modes (0.01 rings & -20 pillars)
+    local S3 = R.scan3d
+    C.pulse_3d_rings, C.holo_pillars = true, true
+    local fq, fn = S3.build_fx_quads({
+        pulse_entities = { { x = 10, y = 20, z = 0, max_health = 2200, t = 82.0 } },
+        jammers = { { x = 40, y = 50, z = 0 } },
+        nearest_places = { { kind = 75, x = 80, y = 10, z = 0 } },
+    }, 82.0)
+    assert(fn == 3 and fq[1].mode == 0.01 and fq[2].mode == -20 and fq[3].mode == -20, 'scan3d FX modes mismatch')
+
+    -- (6) Slice C rangefinder + Slice D ground compass + Slice B stratagem pillar ETA
+    R.reset(); R.begin(1920)
+    C.rangefinder, C.ground_compass = true, true
+    local fc_s = { now = 83.0, avatar = 303, in_mission = true, ui_open = false, settled = true,
+        valid_hp = true, health = 0.9, rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        position = { x = 0, y = 0, z = 0 },
+        aim_raw = { camera_hit = true, impact = { x = 0, y = 39.5, z = 0 } },
+        strikes = { { kind = 'barrage', danger = 6, center = { x = -4, y = 14, z = 0 }, eta = 3.2 } },
+        project_fn = function(x, y, z) local dd = y + 4; return dd > 0.5 and (960 + x * 460 / dd) or nil, dd > 0.5 and (560 - (z - 1.1) * 460 / dd) or nil, dd end }
+    C.ui_lang = 'bi'
+    R.dirty = true; R.hud(fc_s)
+    local has_rf, has_north, has_eta = false, false, false
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'text' and d.name == '39.5 米' then has_rf = true end
+        if d.kind == 'text' and d.name == '北' then has_north = true end
+        if d.kind == 'image' and d.name and d.name:sub(-9) == 'glyph_058' then has_eta = true end -- ':' in 00:03
+    end
+    assert(has_rf and has_north and has_eta, string.format('missing rf=%s north=%s eta=%s', tostring(has_rf), tostring(has_north), tostring(has_eta)))
+    assert(specs['division_hud.hitmarker_anchor'] and specs['division_hud.pulse_3d_strength'] and specs['division_hud.rangefinder'] and specs['division_hud.ground_compass'])
+    R.reset()
+end
+
+-- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.5 TD2 features.
 screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
 C.scale = 0.744
 C.hud_off_x, C.hud_off_y = 0, 0
@@ -2327,11 +2447,13 @@ state = {
         { x = 2.4, y = 15, z = 0.5, max_health = 2200, dist = 16, t = 10.0 },
         { x = 5.1, y = 16, z = 0.7, max_health = 400, dist = 18, t = 10.0 },
     },
+    position = { x = 0, y = 0, z = 0 },
+    aim_raw = { camera_hit = true, impact = { x = 0, y = 39.5, z = 0 } },
     throw_arc = { pts = p_arc_pts, land = p_arc_pts[#p_arc_pts], dist = 5.0 },
     strikes = {
         { kind = 'eagle', shape = 'strafe',
           from = { x = -9, y = 19, z = 0 }, to = { x = 1, y = 17, z = 0 }, width = 4 },
-        { kind = 'barrage', danger = 6, center = { x = -4.5, y = 13, z = 0 },
+        { kind = 'barrage', danger = 6, eta = 3.2, center = { x = -4.5, y = 13, z = 0 },
           next = { { x = -4.5, y = 13 } }, in_flight = { { x = -3.8, y = 13.5 } } },
     },
     project_fn = function(x, y, z)
@@ -2346,7 +2468,7 @@ state = {
     },
     hitm = { kind = 'weakspot', t0 = 10.22 },
     enemies = {
-        { key = 2, name = '重装构筑泰坦', name_en = 'BILE TITAN', sx = 960, sy = 340, hp = 1320, max = 2200, frac = 0.60, zone_frac = 0.68 },
+        { key = 2, name = '巨兽级强袭虫', name_en = 'CHARGER', sx = 960, sy = 340, hp = 1320, max = 2200, frac = 0.60, zone_frac = 0.68 },
     },
     overhead = {
         { key = 3, name = '精英破坏者', name_en = 'DEVASTATOR', sx = 720, sy = 410, hp = 520, max = 780, frac = 0.67, zone_frac = 0.45 },
@@ -2407,7 +2529,7 @@ do
             format = function() return 99 end,
             create_description = function() return { kind = 'decl' } end,
             create_buffer = function() return { kind = 'buf' } end,
-            update_buffer = function(_, _, arr) calls.updated = calls.updated + 1; calls.last_v = arr; return true end,
+            update_buffer = function(_, _, arr) calls.updated = calls.updated + 1; if #arr == 60 then calls.last_v = arr end; return true end,
             destroy_buffer = function() calls.destroyed = calls.destroyed + 1 end,
             destroy_description = function() calls.destroyed = calls.destroyed + 1 end,
         },
@@ -2436,9 +2558,9 @@ do
     C.pulse_3d = true
     assert(not S3.step({ now = 210.0, in_mission = true, ui_open = false, world = 'w1', cam_pos = { 10, 14, 5 } }, mock_sr))
     assert(calls.last_v[8] == -35)
-    -- Cleanup destroys host unit + PMesh + VB/IB/decl cleanly
+    -- Cleanup destroys host unit + primary/FX PMesh + primary/FX VB/IB + decl cleanly
     S3.drop(true, mock_sr)
-    assert(calls.destroyed_units == 1 and calls.destroyed == 4, 'scan3d cleanup leaked resources')
+    assert(calls.destroyed_units == 1 and calls.destroyed == 7, 'scan3d cleanup leaked resources, got ' .. tostring(calls.destroyed))
     C.pulse_3d = saved_p3d
     assert(specs['division_hud.pulse_3d'] and specs['division_hud.pulse_3d'].type == 'choice')
 end
