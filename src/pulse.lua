@@ -36,6 +36,7 @@ do
         ent_n = 0,
         marks = nil,
         last_poll = -999,
+        me_pos = nil,
     }
 
     function Pulse.reset()
@@ -48,7 +49,11 @@ do
         st.ent_n = 0
         st.marks = nil
         st.last_poll = -999
+        st.me_pos = nil
         for i = #st.entities, 1, -1 do st.entities[i] = nil end
+        if M3.scan3d and type(M3.scan3d.stop) == 'function' then
+            pcall(M3.scan3d.stop)
+        end
     end
 
     function Pulse.state()
@@ -81,6 +86,9 @@ do
         st.banner_t0 = now
         st.banner_count = count
         st.burst_until = now + Pulse.BURST_DUR
+        if M3.scan3d and type(M3.scan3d.start) == 'function' then
+            pcall(M3.scan3d.start, now, st.me_pos)
+        end
         if not silent and Cue and type(Cue.on_pulse_scan) == 'function' then
             pcall(Cue.on_pulse_scan, count, now)
         end
@@ -126,6 +134,9 @@ do
         local mpx = type(me_pos) == 'table' and tonumber(me_pos.x) or nil
         local mpy = type(me_pos) == 'table' and tonumber(me_pos.y) or nil
         local mpz = type(me_pos) == 'table' and tonumber(me_pos.z) or nil
+        if mpx and mpy and mpz then
+            st.me_pos = { mpx, mpy, mpz }
+        end
 
         local ok, rows = pcall(d0.entities, {
             kinds = { 'enemy', 'enemy_turret' },
@@ -236,8 +247,10 @@ do
         local ban_cnt = state.pulse_count or st.banner_count
         local list = state.pulse_entities or st.entities
 
-        -- 1. Pure 2D dual-wave warm amber/orange radial grid pulse sweep (alpha <= 74 primary / <= 52 secondary)
-        if wave_t0 then
+        -- 1. Pure 2D dual-wave warm amber/orange radial grid pulse sweep (alpha <= 74 primary / <= 52 secondary).
+        -- When the authorized 3D world-space `scan_root` shader wave is active, yield cleanly to avoid double rings.
+        local scan3d_live = M3.scan3d and type(M3.scan3d.is_active) == 'function' and M3.scan3d.is_active(now)
+        if wave_t0 and not scan3d_live then
             local age = now - wave_t0
             if age >= 0 and age < Pulse.WAVE_DUR then
                 local k = age / Pulse.WAVE_DUR

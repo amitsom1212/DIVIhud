@@ -1,4 +1,4 @@
-# DIVIhud 2.8.2 (Public Edition)
+# DIVIhud 2.8.3 (Public Edition)
 
 Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, slender end-capped continuous white backpack rail with feathered glass sheen, dynamic stratagem ready pulses, Fig.2-styled tier-colored unsegmented enemy HP bars (red/purple/gold) with a narrow 6-segment weakpoint bar above, refined center-anchored 5-level TD2 hitmarkers with diamond weakspot X, 4-color floating damage column, frosted crimson threat banner & dual-wave amber pulse scan with 4-corner lock brackets + 1px stems, non-bounce throw arc estimate & `D.strikes()` markers, Stingray bone world-anchor follow with 2-4px parallax, and a 6-namespace SHD tactical voice channel.
 
@@ -10,6 +10,10 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 - **HD2 Data Hub `0.7.5`**
 - Pure Lua 5.1 runtime (no LuaJIT / `ffi` / `bit` / `PhysicsWorld.raycast`); EAC-compatible MDL3 addon packaging
 - Enable only one HUD overlay mod at a time
+
+## Highlights (2.8.3)
+
+- **Authorized 3D World-Space Holographic Scan Wave (`M3.scan3d`)**: Integrates the original `content/HolographicHUD/material/scan_root` shader (`0x1a546173117e32ad`, ~380 KB compressed) via pure Lua 5.1 and native Stingray `ProceduralMesh` / `RenderBuffer` APIs (zero FFI, zero `bundles.nxa`, zero exe offsets), tinted to TD2 tactical amber-orange (`#E86C2A`). Direct authorization granted on 2026-12-24 by **Ahkmenrah** (**HolographicHUD**, Bilibili); see `licenses/HolographicHUD-scan-shader-AUTH.txt`. Toggle via `3D Holo Scan Wave` (`pulse_3d`, default `ON`); falls back silently to pure 2D dual-wave pulse if disabled or unavailable.
 
 ## Highlights (2.8.2)
 
@@ -44,6 +48,7 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 | `HUD / Subtitle Language` | `English` | `English` / `Bilingual (EN+ZH)` / `Chinese` |
 | `HUD Follow Mode` | `World Anchor` | `World Anchor` (bone projection) / `Screen Elastic` / `Locked` |
 | `Pulse Scan & Threat Banner` | `ON` | Toggle dual-wave amber pulse, Fig.2 lock markers, and frosted crimson banner |
+| `3D Holo Scan Wave` | `ON` | Use authorized HolographicHUD `scan_root` 3D world-space shader wave (auto-fallback to 2D) |
 | `Pulse Opacity` | `1.0` | `0.0 - 1.0` multiplier for pulse layer opacity |
 | `Throw Arc & Strikes (Est.)` | `ON` | Basic non-bounce throw arc estimate (reference only) + `D.strikes()` |
 | `Voice Mode` | `TD2 ISAC` | `Off` / `SFX Only` / `TD2 ISAC` |
@@ -59,6 +64,7 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 ## Credits & Attribution
 
 - Original HUD concept and base framework credited to **`@肥仔Aigo_Channel`** (Bilibili).
+- 3D world-space scan shader (`content/HolographicHUD/material/scan_root`) authored by **Ahkmenrah** (**HolographicHUD**, Bilibili) and used with explicit direct authorization granted on 2026-12-24 — see `licenses/HolographicHUD-scan-shader-AUTH.txt`.
 - Stratagem vector icon artwork under `licenses/Pixel-Tactical-HUD.txt`.
 - Baked display typeface: **Rajdhani** under the SIL Open Font License 1.1 (`licenses/OFL.txt`).
 - Nearby POI unit catalog reference aligned with Objective Tracker 0.8.2 (see `POI_LIST.md`).

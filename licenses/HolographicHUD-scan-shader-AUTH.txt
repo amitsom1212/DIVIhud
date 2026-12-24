@@ -1,0 +1,34 @@
+Third-Party Asset Authorization Notice — HolographicHUD `scan_root` 3D Scan Shader
+================================================================================
+
+Asset:
+  - Stingray material resource: `content/HolographicHUD/material/scan_root`
+  - Resource type hash (material): `0xeac0b497876adedf`
+  - Resource file_id hash: `0x1a546173117e32ad`
+  - Approximate size: 2,400 bytes (metadata) + 2,658,800 bytes (GPU shader payload; ~380 KB compressed)
+
+Original Author & Source Project:
+  - Author: Ahkmenrah (Bilibili)
+  - Project: HolographicHUD (Field Studio v10)
+  - Original project license: GNU GPL-3.0
+
+Authorization Granted:
+  - On 2026-12-24, the DIVIhud maintainer contacted Ahkmenrah directly via
+    Bilibili private message requesting separate permission to reuse the 3D
+    holographic scan shader resource inside DIVIhud (which uses MITNC-1.0,
+    whose NO CLAUDE clause conflicts with GPL-3.0 copyleft).
+  - Ahkmenrah explicitly granted direct permission ("好，你直接用就行" /
+    "Sure, go ahead and use it directly").
+
+Scope & Attribution:
+  - Only the single unmodified `scan_root` material resource binary is bundled
+    in release archives (it is NOT committed to the public Git source tree;
+    local builds read it from an external local path via `local_config.py`).
+  - All Lua integration code (`src/scan3d.lua`) is written independently for
+    DIVIhud in pure Lua 5.1 using native Stingray ProceduralMesh / RenderBuffer
+    APIs (zero FFI, zero bundles.nxa, zero exe offsets) and remains under
+    DIVIhud's MITNC-1.0 license.
+  - All credit for the original `scan_root` 3D world-space scan shader design
+    and compiled GPU asset belongs to Ahkmenrah (HolographicHUD).
+  - The game asset formats and engine interfaces remain the property of
+    Arrowhead Game Studios / Sony Interactive Entertainment.

@@ -26,16 +26,19 @@ def verify_archive(path, font_profile="borda"):
     assert "licenses/MITNC-1.0.txt" in release, "Both builds must ship licenses/MITNC-1.0.txt"
     mitnc_text = release["licenses/MITNC-1.0.txt"].decode("utf-8")
     assert "MITNC-1.0" in mitnc_text and "Anthropic" in mitnc_text and "NO CLAUDE" in mitnc_text
+    assert "licenses/HolographicHUD-scan-shader-AUTH.txt" in release, "Both builds must ship scan_root authorization notice"
+    auth_text = release["licenses/HolographicHUD-scan-shader-AUTH.txt"].decode("utf-8")
+    assert "Ahkmenrah" in auth_text and "HolographicHUD" in auth_text and "scan_root" in auth_text
     if profile == "ofl":
         assert "Public" in manifest["Name"]
         assert "licenses/OFL.txt" in release, "Public OFL ZIP must bundle licenses/OFL.txt"
         assert "POI_LIST.md" in release, "Public OFL ZIP must ship English POI_LIST.md"
         assert "兴趣点清单.md" not in release, "Public OFL ZIP must not ship Chinese 兴趣点清单.md"
         cjk_pat = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
-        for doc_name in ("manifest.json", "README.md", "CHANGELOG.md", "POI_LIST.md", "licenses/MITNC-1.0.txt"):
+        for doc_name in ("manifest.json", "README.md", "CHANGELOG.md", "POI_LIST.md", "licenses/MITNC-1.0.txt", "licenses/HolographicHUD-scan-shader-AUTH.txt"):
             text = release[doc_name].decode("utf-8")
             assert "borda" not in text.lower(), f"Public {doc_name} must not mention Borda"
-            cleaned = text.replace("@肥仔Aigo_Channel", "")
+            cleaned = text.replace("@肥仔Aigo_Channel", "").replace("好，你直接用就行", "")
             bad = cjk_pat.findall(cleaned)
             assert not bad, f"Public {doc_name} contains unexpected CJK chars: {bad[:10]}"
     assert manifest["Options"][0]["Include"] == ["data"]
@@ -102,7 +105,15 @@ def verify_archive(path, font_profile="borda"):
     official = off_ref.read_text(encoding="utf-8").splitlines()
     assert generated == {line.split()[0] for line in official if not line.startswith("lua ")}
     assert all_names == generated | set(legacy_images())
-    assert len(fresh) == len(all_names) * 2 + 1
+    scan3d_key = (gui_assets.MATERIAL_TYPE, 0x1A546173117E32AD)
+    has_scan3d = scan3d_key in fresh
+    if has_scan3d:
+        _, s_cpu, s_gpu = fresh[scan3d_key]
+        assert (len(s_cpu), len(s_gpu)) == (2400, 2658800), f"Unexpected scan_root size: {len(s_cpu)}, {len(s_gpu)}"
+        assert len(fresh) == len(all_names) * 2 + 2
+        print("verified authorized scan_root 3D shader in archive (2,400 B + 2,658,800 B gpu)")
+    else:
+        assert len(fresh) == len(all_names) * 2 + 1
     glyph_refs = {prefix + name for name in re.findall(r"'\b(glyph_\d{3})'", src)}
     artwork_refs = {prefix + name for name in re.findall(r"'(icon_[a-z_]+)'", src)}
     fx_refs = {prefix + n for n in re.findall(r"'((?:mist|etch|td2)_[a-z_]+)'", src)}
@@ -122,7 +133,8 @@ def verify_archive(path, font_profile="borda"):
     assert len(expected) == 118 and actual == {**expected, "e176a69136bc9e6d": "34"}
     print("118 Tracker IDs + 1 legacy ID, 76 rules and 74 labels verified.")
     verify_artwork(src, prefix, images, font_profile=profile)
-    assert len(release[GPU]) - len(base[GPU]) <= 3 * 1024 * 1024
+    gpu_limit_mb = 6 if has_scan3d else 3
+    assert len(release[GPU]) - len(base[GPU]) <= gpu_limit_mb * 1024 * 1024
     print(f"ZIP/manifest valid ({profile}). {len(all_names)} material/texture pairs and all image names resolve.")
     if prefix + "td2_pack_sheen" in images:
         sw, sh, sdata = images[prefix + "td2_pack_sheen"]

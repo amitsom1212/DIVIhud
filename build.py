@@ -1,4 +1,4 @@
-"""Build Arsenal ZIPs for DIVIhud 2.8.2 (throw arc fix + centered hitmarker + Fig.2 pulse/weakpoint + frosted crimson banner + world anchor)."""
+"""Build Arsenal ZIPs for DIVIhud 2.8.3 (authorized HolographicHUD scan_root 3D scan wave + 2D fallback + MITNC-1.0)."""
 import argparse
 import hashlib
 import importlib.util
@@ -17,13 +17,19 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.2.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.2-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.3.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.3-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
+HOLOHUD_PATCH0 = get_path(
+    "holohud_patch0",
+    "DIVIHUD_HOLOHUD_PATCH0",
+    ROOT.parent.parent / "holoHUD研究" / "_extracted" / "pkg_probe" / "HolographicHUD" / "9ba626afa44a3aa3.patch_0",
+)
+SCAN3D_MATERIAL_ID = 0x1A546173117E32AD  # content/HolographicHUD/material/scan_root (authorized 2026-12-24 by Ahkmenrah)
 MOD = "mods/local/division_hud"
-VERSION = "2.8.2"
+VERSION = "2.8.3"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -151,7 +157,7 @@ def compile_source(metrics, rebuild_voice=False, font_profile="borda"):
         cue = cue.replace(marker, voice[filename].rstrip())
     assert main.count("-- @cue") == 1
     main = main.replace("-- @cue", cue)
-    for module in ("guard", "materials", "motion", "places", "hologram", "pulse", "arc"):
+    for module in ("guard", "materials", "motion", "places", "hologram", "pulse", "scan3d", "arc"):
         marker = "-- @" + module
         assert main.count(marker) == 1
         main = main.replace(marker, (ROOT / "src" / (module + ".lua")).read_text(encoding="utf-8"))
@@ -173,6 +179,49 @@ def _sanitize_public_text(text):
         .replace("Borda", "Rajdhani (SIL OFL 1.1)")
         .replace("borda", "ofl")
     )
+
+
+def load_scan3d_material():
+    """Extract only the authorized `scan_root` material from local HolographicHUD patch_0.
+
+    Returns (kind, material_id, payload, gpu_bytes) if available locally, or None for clean CI/2D builds.
+    Never commits the third-party binary blob to the public Git repository.
+    """
+    patch_path = Path(HOLOHUD_PATCH0)
+    gpu_path = Path(str(patch_path) + ".gpu_resources")
+    if not (patch_path.is_file() and gpu_path.is_file()):
+        print(f"note: scan_root shader source not found at {patch_path}; building pure-2D pulse fallback")
+        return None
+    data = patch_path.read_bytes()
+    gpu = gpu_path.read_bytes()
+    magic, type_count, file_count, _ = struct.unpack_from("<IIII", data, 0)
+    if magic != 0xF0000011:
+        raise ValueError(f"Unexpected HolographicHUD patch header magic: 0x{magic:08x}")
+    off = 72 + type_count * 32
+    for _ in range(file_count):
+        row = ROW.unpack_from(data, off)
+        off += ROW.size
+        fid, kind, d_off, s_off, g_off, _, _, d_len, s_len, g_len, _, _, _ = row
+        if fid == SCAN3D_MATERIAL_ID and kind == gui_assets.MATERIAL_TYPE:
+            if s_off or s_len:
+                raise ValueError("scan_root unexpectedly requires stream data")
+            payload = data[d_off:d_off + d_len]
+            gbytes = gpu[g_off:g_off + g_len]
+            print(f"bundled authorized scan_root shader (Ahkmenrah/HolographicHUD): {len(payload):,} B + {len(gbytes):,} B gpu")
+            return (kind, fid, payload, gbytes)
+    raise ValueError("scan_root material id not found in HolographicHUD patch_0")
+
+
+def append_extra_resources(patched, gpu, extras):
+    if not extras:
+        return patched, gpu
+    combined = [(kind, name, payload, pixels) for (kind, name), (_, payload, pixels) in records(patched, gpu)]
+    existing_keys = {(kind, name) for kind, name, _, _ in combined}
+    for item in extras:
+        if (item[0], item[1]) in existing_keys:
+            raise ValueError(f"Duplicate resource key {item[1]:016x}")
+        combined.append(item)
+    return gui_assets.make_archive(combined)
 
 
 def build(output=None, rebuild_voice=False, font_profile="borda"):
@@ -203,9 +252,13 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
 
     base = read_zip(BASE_ZIP)
     patched, gpu = merge(base, extension)
+    scan3d_res = load_scan3d_material()
+    if scan3d_res is not None:
+        patched, gpu = append_extra_resources(patched, gpu, [scan3d_res])
     manifest = json.loads(base["manifest.json"])
     manifest["Version"] += 18
     mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
+    holo_auth_bytes = (ROOT / "licenses" / "HolographicHUD-scan-shader-AUTH.txt").read_bytes()
     if profile == "ofl":
         manifest["Name"] = f"DIVIhud {VERSION} Public (MDL3)"
         manifest["Description"] = (
@@ -218,14 +271,24 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
             "(183 TD2 voice/SFX clips, 170 captions). Typeface: Rajdhani (SIL OFL 1.1). License: MITNC-1.0 "
             "(MIT + NO CLAUDE; third-party game assets belong to Ubisoft/Massive and Arrowhead/SIE). "
             "Original HUD concept credited to @肥仔Aigo_Channel (Bilibili). "
+            "3D scan wave shader (`scan_root`) used with direct authorization from Ahkmenrah (HolographicHUD). "
             "Requires MDL3.6 3.6.0-dev.1 and HD2 Data Hub 0.7.5."
         )
         manifest["Options"][0]["Name"] = "DIVIhud Public"
         manifest["Options"][0]["Description"] = (
-            f"DIVIhud {VERSION} Public - TD2 Dynamic Polish / Rajdhani (SIL OFL 1.1) / 183 TD2 Audio Clips / MITNC-1.0"
+            f"DIVIhud {VERSION} Public - TD2 Dynamic Polish / 3D Holo Scan / Rajdhani (SIL OFL 1.1) / 183 TD2 Audio Clips / MITNC-1.0"
         )
         changelog_en = (
             f"# {VERSION} (DIVIhud Public)\n\n"
+            "- Integrated the authorized 3D world-space holographic scan wave shader (`content/HolographicHUD/material/scan_root`, "
+            "id `0x1a546173117e32ad`, ~380 KB compressed) using pure Lua 5.1 + native Stingray `ProceduralMesh` / `RenderBuffer` "
+            "(zero FFI, zero `bundles.nxa`, zero exe offsets), tinted to TD2 tactical amber-orange (`#E86C2A`).\n"
+            "- Direct authorization granted on 2026-12-24 by original author **Ahkmenrah** (**HolographicHUD**, Bilibili); "
+            "see `licenses/HolographicHUD-scan-shader-AUTH.txt` for full provenance.\n"
+            "- Added `3D Holo Scan Wave` toggle (`pulse_3d`, default ON). When active, the 2D radial pulse ring yields cleanly "
+            "to the 3D wave while preserving Fig.2 4-corner lock brackets, 1px stems, and the frosted crimson threat banner. "
+            "Falls back silently to pure 2D if unavailable or disabled, with full GPU/unit cleanup on world change.\n\n"
+            "# 2.8.2 (DIVIhud Public)\n\n"
             "- Fixed P0 throw arc dead logic: decoupled `Arc.detect_throw_kind` from empty `strikes = {}` table "
             "(Lua `not {}` is false), added `animation_find_variable` + `animation_get_variable` dual compatibility, "
             "and added low-frequency `throw_kind=` state-change logging.\n"
@@ -313,6 +376,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
             "POI_LIST.md": (ROOT / "POI_LIST.md").read_bytes(),
             "CHANGELOG.md": changelog_en.encode("utf-8"),
             "licenses/MITNC-1.0.txt": mitnc_bytes,
+            "licenses/HolographicHUD-scan-shader-AUTH.txt": holo_auth_bytes,
             "licenses/Pixel-Tactical-HUD.txt": (ROOT / "reference/Pixel-Tactical-HUD.txt").read_bytes(),
             "licenses/OFL.txt": ofl_license.read_bytes(),
         }
@@ -323,11 +387,17 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
             "友伤误判热修禁用、石焚器图标分离、P0 固定矩形防重建 + same_pixels 早退 + 熔断/复活守卫、"
             "五级命中叉（含菱形收尖弱点黄叉 #E2BA54）、准星右侧四色伤害列、全类型背包 20 格白条轻扫、"
             "暗橙脉冲扫描与威胁横幅、D.strikes() 与基础无弹跳抛物线估算（仅供参考），音频扩容至 183 条 / 170 字幕。"
+            "3D 全息扫描波着色器 `scan_root` 获原作者 Ahkmenrah（HolographicHUD）于 2026-12-24 直接授权使用。"
             "需要 MDL3.6 3.6.0-dev.1 和 HD2 Data Hub 0.7.5。"
         )
-        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · TD2动态精修 / 183条SHD音频 / MITNC-1.0"
+        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · 3D全息扫描波 / TD2动态精修 / 183条SHD音频 / MITNC-1.0"
         changelog_zh = (
             f"# {VERSION} (DIVIhud)\n\n"
+            "整合已获授权的 3D 贴地/贴墙全息扫描着色器（`M3.scan3d`）：\n"
+            "- 通过纯 Lua 5.1 + Stingray 原生 `ProceduralMesh` / `RenderBuffer` 直接驱动 `content/HolographicHUD/material/scan_root`（零 FFI、零 `bundles.nxa`、零 exe 偏移），默认着色为 TD2 战术琥珀橙 `{232, 108, 42}`（压缩仅增 ~380 KB）；\n"
+            "- 感谢原作者 **Ahkmenrah**（**HolographicHUD**）于 2026-12-24 直接授权使用，详见 `licenses/HolographicHUD-scan-shader-AUTH.txt`；\n"
+            "- 新增 `3D 全息扫描波` 设置项（`pulse_3d`，默认开）；激活时自动隐藏多余 2D 假圆波，保留图 2 四角方标/1px 引线与磨砂绯红威胁横幅；关闭或环境不支持时无缝回退纯 2D，换图/卸载完整释放资源。\n\n"
+            "# 2.8.2 (DIVIhud)\n\n"
             "实机 6 大问题修复 + RawData 事实补齐 + 灵动随动与克制全息微质感升级：\n"
             "- [P0] 修复落地 HUD 消失：`M3.hud` 全部子模块独立 `pcall` 隔离并保证 `finish()` 配对（绝不因单一子层报错触发 `M3.drop()`）；`Guard` 熔断阈值按 25–30 FPS 实机放宽（`120ms / 28ms×4`）；优化 `S.landed` 落地跑动即刻显示；`M3.drop()` 与空画布必重置 `M3.waist_sig`。\n"
             "- [P1] 顶栏背包条恢复为**连续不分格纯白实心条**，新增高反差间歇性扫描带（~3.8s 周期 / 0.55s 暗冷切凹 + 亮白微青刃）。\n"
@@ -360,6 +430,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
             "兴趣点清单.md": BORDA_POI_LIST.read_bytes(),
             "CHANGELOG.md": (changelog_zh + base["CHANGELOG.md"].decode("utf-8")).encode("utf-8"),
             "licenses/MITNC-1.0.txt": mitnc_bytes,
+            "licenses/HolographicHUD-scan-shader-AUTH.txt": holo_auth_bytes,
             "licenses/Pixel-Tactical-HUD.txt": (ROOT / "reference/Pixel-Tactical-HUD.txt").read_bytes(),
         }
 

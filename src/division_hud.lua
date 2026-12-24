@@ -1,5 +1,5 @@
 -- HD2-Addon: mods/local/division_hud
--- DIVIhud 2.7.1 (Pure English / Bilingual toggle + pure-English public build + MITNC-1.0). build.py assembles this file and the waist renderer.
+-- DIVIhud 2.8.3 (Authorized HolographicHUD scan_root 3D scan wave + 2D fallback + MITNC-1.0). build.py assembles this file and the waist renderer.
 -- ==================== config.lua ====================
 --[[ ============================================================
      DivisionHUD · 配置（重写版，键名与代码一一对应）
@@ -574,6 +574,9 @@ end
 local canvases = { 'canvas', 'canvas_waist', 'canvas_target', 'canvas_top' }
 
 function M3.drop()
+    if M3.scan3d and type(M3.scan3d.drop) == 'function' then
+        pcall(M3.scan3d.drop, false)
+    end
     for _, key in ipairs(canvases) do
         local cv = M3[key]
         if cv then pcall(cv.destroy, cv) end
@@ -933,6 +936,7 @@ end
 -- @waist
 -- @hologram
 -- @pulse
+-- @scan3d
 -- @arc
 
 -- 伤害数字：main 给的坐标是实际屏幕像素、底边原点（TD2 竖排分级：白 / 亮橙 / 绯红）
@@ -2241,6 +2245,9 @@ function M3.hud(state)
             M3.canvas = top
             safe_sub('hologram', Hologram.draw, state, g)
             safe_sub('warn', Hologram.draw_warning, state, g)
+            if M3.scan3d and M3.scan3d.step then
+                safe_sub('scan3d', M3.scan3d.step, state)
+            end
             if M3.pulse and M3.pulse.draw then
                 safe_sub('pulse', M3.pulse.draw, state, g, state.project_fn or M3.project_fn or (function() return nil end))
             end
@@ -2707,7 +2714,7 @@ local ENEMY_SEM_ZH = {
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.8.2', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.3', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -2796,6 +2803,7 @@ local OPT = {
         hitmarker = 'division_hud.hitmarker',
         warn_badge = 'division_hud.warn_badge',
         pulse_scan = 'division_hud.pulse_scan',
+        pulse_3d = 'division_hud.pulse_3d',
         pulse_alpha = 'division_hud.pulse_alpha',
         throw_arc = 'division_hud.throw_arc',
         landmarks = 'division_hud.landmarks',
@@ -3059,6 +3067,9 @@ local function register_settings()
     reg('pulse_scan', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Pulse Scan & Threat Banner' or '脉冲扫描与威胁横幅',
         description=EN_MENU and 'Show dual-wave amber pulse, Fig.2 4-corner enemy lock markers (max 8) with stems, and frosted crimson threat banner.' or '显示双波前暖橙脉冲扫掠、图2式 4 角方标+1px 引线敌方锁定（上限8）及磨砂绯红威胁横幅。' })
+    reg('pulse_3d', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and '3D Holo Scan Wave' or '3D 全息扫描波',
+        description=EN_MENU and 'Use the authorized HolographicHUD scan_root 3D world-space shader wave when available (falls back automatically to pure 2D).' or '可用时启用已获授权的 HolographicHUD scan_root 3D 贴地/贴墙扫描波（不可用时自动无缝回退纯 2D）。' })
     reg('pulse_alpha', { type='slider', min=0, max=1, step=0.05, default=1.0, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Pulse Opacity' or '脉冲透明度',
         description=EN_MENU and 'Adjust opacity multiplier for pulse wave, markers, and threat banner (0 = hidden).' or '调节脉冲波、角标和威胁横幅透明度（0=隐藏）。' })
@@ -3372,7 +3383,7 @@ local function register_settings()
     end
     for _,key in ipairs({'ui_lang','immersive','edge_strength','voice_mode','voice_volume','cue_volume',
         'manny_easter','manny_chatter','radio_ext','easter_banter','easter_freq',
-        'jammer_alert','comms_subtitles','hitmarker','warn_badge','pulse_scan','pulse_alpha','throw_arc',
+        'jammer_alert','comms_subtitles','hitmarker','warn_badge','pulse_scan','pulse_3d','pulse_alpha','throw_arc',
         'signal_loss','landmarks','landmark_range','reduce_motion','double_time','anchor_assist'}) do bind_terminal(key) end
     watch('latency_pos', function(v)
         if CFG.latency then CFG.latency.pos = latency_pos_choice(v, CFG.latency.pos or 'safe') end
@@ -7026,6 +7037,10 @@ local function draw()
     ST.aim_raw   = S.aim_raw
     ST.project_fn = M3.project_fn
     ST.avatar_unit = S.player and S.player.unit or nil
+    ST.world = S.hud_world
+    ST.me_pos = S.player and S.player.position or nil
+    ST.ui_open = S.ui_open and true or false
+    if not M3.scan3d_log then M3.scan3d_log = function(msg) log(msg, true) end end
     ST.ammo_fed  = S.ammo_fed
     ST.ammo_fed_kind = S.ammo_fed_kind
     ST.backpack_ammo = S.backpack_ammo

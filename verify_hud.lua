@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.8.2' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.3' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -2355,6 +2355,69 @@ render(12.60)
 state.enemies[1].hp = 484
 state.enemies[1].frac = 0.22
 render(12.74)
+-- 2.8.3: M3.scan3d pure Lua 5.1 Stingray ProceduralMesh/RenderBuffer tests & graceful 2D fallback
+do
+    local S3 = R.scan3d
+    assert(S3 and S3.MATERIAL == 'content/HolographicHUD/material/scan_root')
+    assert(S3.pack_rgb({ 232, 108, 42 }) == 232 + 256 * 108 + 65536 * 42)
+    -- Graceful fallback when ProceduralMesh/RenderBuffer absent
+    local saved_p3d = C.pulse_3d
+    C.pulse_3d = true
+    S3.stop()
+    S3.start(100.0, { 1, 2, 3 })
+    assert(not S3.step({ now = 100.3, in_mission = true, ui_open = false, world = 'w1', me_pos = { 1, 2, 3 } }, {}))
+    assert(not S3.is_active(100.3))
+    -- Mock native Stingray APIs
+    local calls = { updated = 0, vis = {}, mats = nil, destroyed = 0, units = 0, destroyed_units = 0 }
+    local mock_sr = {
+        Vector3 = function(x, y, z) return { x, y, z } end,
+        Unit = { alive = function() return true end },
+        World = {
+            spawn_unit = function(w, res) calls.units = calls.units + 1; return { w = w, res = res } end,
+            destroy_unit = function() calls.destroyed_units = calls.destroyed_units + 1 end,
+        },
+        RenderBuffer = {
+            RB_FLOAT_COMPONENT = 1, RB_POSITION_SEMANTIC = 1, RB_NORMAL_SEMANTIC = 2, RB_TEXCOORD_SEMANTIC = 3,
+            RB_VERTEX_DESCRIPTION = 1, RB_VALIDITY_UPDATABLE = 1, RB_VALIDITY_STATIC = 2,
+            RB_VERTEX_BUFFER_VIEW = 1, RB_INDEX_BUFFER_VIEW = 2,
+            format = function() return 99 end,
+            create_description = function() return { kind = 'decl' } end,
+            create_buffer = function() return { kind = 'buf' } end,
+            update_buffer = function(_, _, arr) calls.updated = calls.updated + 1; calls.last_v = arr; return true end,
+            destroy_buffer = function() calls.destroyed = calls.destroyed + 1 end,
+            destroy_description = function() calls.destroyed = calls.destroyed + 1 end,
+        },
+        ProceduralMesh = {
+            MO_VIEWPORT_VISIBLE_FLAG = 1, MO_TRIANGLE_LIST = 1, MO_VIEWPORT_CONTEXT = 1,
+            create = function() return { kind = 'pmesh' } end,
+            set_batch_info = function() return true end,
+            add_resource = function() return true end,
+            set_materials = function(_, m) calls.mats = m; return true end,
+            set_bounding_box = function() return true end,
+            set_visibility = function(_, _, v) calls.vis[#calls.vis + 1] = v; return true end,
+            destroy = function() calls.destroyed = calls.destroyed + 1 end,
+        },
+    }
+    S3.start(200.0, { x = 10, y = 20, z = 3 })
+    local ok3 = S3.step({ now = 200.5, in_mission = true, ui_open = false, world = 'w1', me_pos = { 10, 20, 3 }, cam_pos = { 10, 14, 5 } }, mock_sr)
+    assert(ok3 and S3.is_active(200.5), 'scan3d should activate with mock Stingray PMesh/RBuf')
+    assert(calls.mats and calls.mats[1] == S3.MATERIAL and calls.updated >= 1)
+    assert(math.abs(calls.last_v[8] - 0.5 * S3.SPEED) < 0.01, 'radius should expand at S3.SPEED')
+    assert(calls.last_v[3] == S3.pack_rgb(S3.COLOUR), 'scan3d should use TD2 amber-orange RGB')
+    -- Disabled toggle hides mesh cleanly
+    C.pulse_3d = false
+    assert(not S3.step({ now = 200.6, in_mission = true, ui_open = false, world = 'w1', cam_pos = { 10, 14, 5 } }, mock_sr))
+    assert(not S3.is_active(200.6))
+    -- Re-enable and expire beyond REACH -> writes -35 sentinel & hides
+    C.pulse_3d = true
+    assert(not S3.step({ now = 210.0, in_mission = true, ui_open = false, world = 'w1', cam_pos = { 10, 14, 5 } }, mock_sr))
+    assert(calls.last_v[8] == -35)
+    -- Cleanup destroys host unit + PMesh + VB/IB/decl cleanly
+    S3.drop(true, mock_sr)
+    assert(calls.destroyed_units == 1 and calls.destroyed == 4, 'scan3d cleanup leaked resources')
+    C.pulse_3d = saved_p3d
+    assert(specs['division_hud.pulse_3d'] and specs['division_hud.pulse_3d'].type == 'choice')
+end
 state.pulse_wave_t0 = 12.74
 state.pulse_banner_t0 = 12.25
 for _, pe in ipairs(state.pulse_entities) do pe.t = 12.90 end
