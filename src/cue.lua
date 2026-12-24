@@ -1052,6 +1052,11 @@ do
     end
 
     function Cue.on_friendly_fire(_,now)
+        -- HOTFIX 2.8.0 (Bug 2): Disabled due to false positives in upstream kill_attributed
+        -- (outer check not restricted to local_killer and victim.peer is absent, so same_peer is always false).
+        -- Voice clips and subtitles are kept intact. Re-enable only after Hub provides reliable
+        -- victim.peer / local team-kill attribution verified in live multiplayer.
+        do return end
         now=tonumber(now) or clock
         if now<MSTATE.cd_tk then return end
         MSTATE.cd_tk=now+12

@@ -136,7 +136,7 @@ do
         ['c4'] = 'c4_pack',
         ['callindestroyer'] = 'call_in_super_destroyer',
         ['carpetbomb'] = 'eagle_airstrike',
-        ['carryablebombsting'] = 'hellbomb_portable',
+        ['carryablebombsting'] = 'stone_burner', -- Fixed 2.8.0 (Bug 1): CarryableBombSting is Stone Burner, NOT portable hellbomb (s123)
         ['carrydata'] = 'upload_data',
         ['chem_gun'] = 'sterilizer',
         ['cover_grenade_launcher'] = 'grenadier_battlement',
@@ -247,7 +247,7 @@ do
         ['orbitalstun'] = 'orbital_ems_strike',
         ['orbitalwalkingbarrage'] = 'orbital_walking_barrage',
         ['orbitalwalkingbarragesmoke'] = 'orbital_walking_barrage',
-        ['piercer_rifle_sting'] = 'anti_materiel_rifle',
+        ['piercer_rifle_sting'] = 'anti_materiel_rifle', -- NOTE 2.8.0 (Bug 1): addon.lua labels this "步枪"; exact internal name of 破盾器 is unverified locally (pending live D.stratagems() dump)
         ['plasmablaster'] = 'epoch',
         ['prospectingdrill'] = 'prospecting_drill',
         ['quasarcannon'] = 'quasar_cannon',
@@ -389,6 +389,7 @@ do
         ['sta_x3_w_a_s_p_launcher'] = 's100',
         ['stalwart'] = 's13',
         ['sterilizer'] = 's63',
+        ['stone_burner'] = 's14', -- TODO 2.8.0 (Bug 1): temporary carry-pack fallback silhouette until dedicated Stone Burner icon is exported; do NOT revert to s123
         ['super_earth_flag'] = 's11',
         ['supply_frv'] = 's26',
         ['supply_pack'] = 's104',

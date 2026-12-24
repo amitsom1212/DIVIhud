@@ -244,7 +244,7 @@ def verify_lua(src, names, font_profile="borda"):
     test_source = src.rstrip().removesuffix("return M") + (
         "return {mod=M, renderer=M3, cfg=CFG, register=register_settings, "
         "lookup=StratagemIcons.resolve, refresh_stratagems=refresh_stratagems, "
-        "places=Places, cue=Cue, draw=draw, state=S, "
+        "places=Places, cue=Cue, guard=M3.guard, draw=draw, state=S, "
         "stratagem_called=on_stratagem_called, mission_started=on_mission_started, "
         "mission_ended=Cue.on_mission_ended, "
         "bughole_destroyed=on_bughole_destroyed, kill_attributed=on_kill_attributed, "

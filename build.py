@@ -151,7 +151,7 @@ def compile_source(metrics, rebuild_voice=False, font_profile="borda"):
         cue = cue.replace(marker, voice[filename].rstrip())
     assert main.count("-- @cue") == 1
     main = main.replace("-- @cue", cue)
-    for module in ("materials", "motion", "places", "hologram"):
+    for module in ("guard", "materials", "motion", "places", "hologram"):
         marker = "-- @" + module
         assert main.count(marker) == 1
         main = main.replace(marker, (ROOT / "src" / (module + ".lua")).read_text(encoding="utf-8"))

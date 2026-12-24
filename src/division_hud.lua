@@ -645,6 +645,7 @@ function M3.clear()
     M3.dirty = true
     M3.effects = nil
     M3.waist_motion = nil
+    M3.waist_sig = nil
 end
 
 function M3.reset()
@@ -654,6 +655,7 @@ function M3.reset()
     M3.dirty, M3.static_at = true, nil
     M3.effects = nil
     M3.waist_motion, M3.waist_health, M3.ec = nil, nil, nil
+    M3.waist_sig = nil
 end
 
 -- 长局里每帧几十张颜色表会把 Lua 堆顶到几百 MB；按 (r,g,b,a) 缓存，复用同一张表。
@@ -732,6 +734,15 @@ end
 local function line(x1, y1, x2, y2, w, c, a)
     if not M3.canvas or not num(x1) or not num(y1) or not num(x2) or not num(y2) or not num(w) then return end
     M3.canvas:line(x1, y1, x2, y2, w, col(c, a))
+    M3.ri = M3.ri + 1
+    M3.pri = M3.pri + 1
+end
+
+function M3.triangle(x1, y1, x2, y2, x3, y3, c, a)
+    if not M3.canvas or type(M3.canvas.triangle) ~= 'function' then return end
+    if not (num(x1) and num(y1) and num(x2) and num(y2) and num(x3) and num(y3)) then return end
+    if a ~= nil and (a ~= a or a <= 0) then return end
+    M3.canvas:triangle(x1, y1, x2, y2, x3, y3, col(c, a))
     M3.ri = M3.ri + 1
     M3.pri = M3.pri + 1
 end
@@ -896,6 +907,7 @@ end
 
 -- @stratagem_icons
 
+-- @guard
 -- @cue
 -- @materials
 -- @motion
@@ -1200,27 +1212,29 @@ local function enemy_card(enemy, now, idx)
         local segs = 10
         local gap = 2 * s
         local sw2 = (w - gap * (segs - 1)) / segs
+        -- Slice 1 (P0): fixed rect count per segment (w>=1, alpha=0 when empty)
         for i = 1, segs do
             local sx2 = x + (i - 1) * (sw2 + gap)
             local sf = math.max(0, math.min(1, shown * segs - (i - 1)))
             local gf = math.max(0, math.min(1, (st.trail or shown) * segs - (i - 1)))
-            rect(sx2, by, sw2, bar_h, (gf > sf or danger) and red or bg, math.floor(alpha * ((gf > sf or danger) and 0.45 or 0.65)))
-            if gf > sf + 0.01 then
-                rect(sx2 + sw2 * sf, by, sw2 * (gf - sf), bar_h, white, math.floor(alpha * 0.92))
-            end
-            if sf > 0 then
-                rect(sx2, by, sw2 * sf, bar_h, flash and gold or (danger and red or white), alpha)
-            end
+            local has_g = gf > sf + 0.01
+            local has_s = sf > 0
+            rect(sx2, by, math.max(1, sw2), bar_h, (gf > sf or danger) and red or bg,
+                math.floor(alpha * ((gf > sf or danger) and 0.45 or 0.65)))
+            rect(sx2 + sw2 * sf, by, math.max(1, sw2 * (gf - sf)), bar_h, white,
+                has_g and math.floor(alpha * 0.92) or 0)
+            rect(sx2, by, math.max(1, sw2 * sf), bar_h, flash and gold or (danger and red or white),
+                has_s and alpha or 0)
         end
         rect(x, by + bar_h + 1.5 * s, w, math.max(1, 1.5 * s), gold, alpha)
     else
-        rect(x, by, w, bar_h, danger and red or bg, math.floor(alpha * 0.52))
-        if (st.trail or 0) > shown + 0.002 then
-            rect(x, by, w * st.trail, bar_h, white, math.floor(alpha * 0.90))
-        end
-        if shown > 0 then
-            rect(x, by, w * shown, bar_h, flash and white or (danger and red or { 242, 142, 23 }), alpha)
-        end
+        local tr = st.trail or 0
+        local has_g = tr > shown + 0.002
+        local has_s = shown > 0
+        rect(x, by, math.max(1, w), bar_h, danger and red or bg, math.floor(alpha * 0.52))
+        rect(x, by, math.max(1, w * tr), bar_h, white, has_g and math.floor(alpha * 0.90) or 0)
+        rect(x, by, math.max(1, w * shown), bar_h, flash and white or (danger and red or { 242, 142, 23 }),
+            has_s and alpha or 0)
         rect(x, by + bar_h + 1 * s, w, math.max(0.8, s), danger and red or white, math.floor(alpha * 0.65))
     end
 
@@ -1927,6 +1941,63 @@ local function draw_combat(state)
     hitmarker(state)
 end
 
+function M3.waist_label_same(state, g)
+    if M3.dirty then return false end
+    local Guard = M3.guard
+    local fx = M3.effects
+    local slot = M3.waist_sig
+    if not slot then slot = Guard.pixel_slot(); M3.waist_sig = slot end
+    local near_sig = ''
+    local np = state.nearest_places
+    if type(np) == 'table' then
+        for i = 1, 3 do
+            local p = np[i]
+            if p then
+                near_sig = near_sig .. tostring(math.floor((tonumber(p.dist) or -1) + 0.5)) .. ':' .. tostring(p.tag or '') .. '|'
+            end
+        end
+    end
+    local strat_sig = tostring(g.shown or 0)
+    local sl = state.stratagems
+    local now = tonumber(state.now) or 0
+    if type(sl) == 'table' then
+        for i = 1, math.min(#sl, g.shown or 0) do
+            local info = sl[i]
+            if info then
+                local sfx = fx and fx.slots and fx.slots[i]
+                local eta = sfx and sfx.eta
+                local cd = tonumber(info.cooldown_left) or 0
+                local et = eta and math.floor(math.max(0.1, eta - now) * 10 + 0.5) or 0
+                strat_sig = strat_sig .. '|' .. tostring(info.ready) .. ',' .. math.ceil(cd) .. ',' .. et .. ',' .. tostring(info.uses) .. ',' .. tostring(info.icon)
+            end
+        end
+    end
+    local buff_sig = ''
+    local b = state.buffs
+    if type(b) == 'table' then
+        buff_sig = tostring(b.booster or '')
+        local eff = b.effects
+        if type(eff) == 'table' then
+            for i = 1, math.min(#eff, 4) do
+                local e = eff[i]
+                if e then buff_sig = buff_sig .. '|' .. tostring(e.label or '') .. ':' .. math.floor((tonumber(e.left) or 0) + 0.5) end
+            end
+        end
+    end
+    local hf = (state.ammo_type == 'heat' and type(state.heat) == 'table')
+        and (math.floor((tonumber(state.heat.frac) or 0) * 100 + 0.5) .. (state.heat.locked and 'L' or '') .. tostring(state.heat.sinks or ''))
+        or ''
+    local kick = fx and fx.shot_kick or 0
+    local stim_a = fx and fx.stim_alpha or 0
+    local wm_sig = g.mode and (tostring(state.wm_mode or '') .. '|' .. tostring(state.wm_ammo or '') .. '|' .. tostring(state.wm_zero or '')) or ''
+    return Guard.same_pixels(slot, 15,
+        g.x, g.y, g.s * 100,
+        tonumber(state.rounds) or -1, tonumber(state.mags) or -1, tonumber(state.backpack_ammo) or -1,
+        tonumber(state.grenades) or -1, tonumber(state.stims) or -1,
+        kick * 100, stim_a * 100,
+        tostring(CFG.ui_lang or 'bi'), wm_sig, hf, near_sig, strat_sig .. '#' .. buff_sig)
+end
+
 function M3.hud(state)
     if not M3.canvas or M3.failed then return end
     local base = M3.canvas
@@ -1938,6 +2009,7 @@ function M3.hud(state)
         or M3.slow_s ~= g.s or M3.slow_h ~= g.h or M3.slow_strat_y ~= g.strat_y
         or M3.slow_mode ~= g.mode or M3.slow_pack ~= g.pack or M3.slow_count ~= g.shown
         or now - (M3.static_at or -math.huge) >= 1 / 30
+    local labels_same = not updated and M3.waist_label_same(state, g)
     local ok, err = pcall(function()
         if updated then
             base:begin()
@@ -1947,12 +2019,15 @@ function M3.hud(state)
             M3.static_at, M3.dirty = now, false
             M3.slow_x, M3.slow_y, M3.slow_s, M3.slow_h = g.x, g.y, g.s, g.h
             M3.slow_mode, M3.slow_pack, M3.slow_count, M3.slow_strat_y = g.mode, g.pack, g.shown, g.strat_y
+            M3.waist_label_same(state, g)
         end
         local waist, target, top = M3.canvas_waist, M3.canvas_target, M3.canvas_top
-        M3.canvas = waist
-        waist:begin()
-        draw_waist_labels(state, g)
-        waist:finish()
+        if not labels_same then
+            M3.canvas = waist
+            waist:begin()
+            draw_waist_labels(state, g)
+            waist:finish()
+        end
         M3.canvas = top
         target:begin()
         top:begin()
@@ -5956,10 +6031,57 @@ local function enemy_tick()
         end
         ENEMY.n = n
     end
-    -- 目标完全由准星射线决定；没有命中锥内目标时立即隐藏卡片。
+    -- Slice 1 (P0): Q-mark 0.45s prewarm + withdrawnMark instant withdraw
+    local mark_list = S.voice_marks or S.marks
+    local active_mark_id = nil
+    if type(mark_list) == 'table' and #mark_list > 0 then
+        local m = mark_list[1]
+        if type(m) == 'table' and m.enemy ~= false and m.entity ~= nil then
+            active_mark_id = tostring(m.entity)
+        end
+    end
+    if ENEMY.last_mark_id and ENEMY.last_mark_id ~= active_mark_id then
+        ENEMY.withdrawn_mark = ENEMY.last_mark_id
+    else
+        ENEMY.withdrawn_mark = nil
+    end
+    ENEMY.last_mark_id = active_mark_id
+    if ENEMY.withdrawn_mark and ENEMY.current and ENEMY.current.from_mark
+        and tostring(ENEMY.current.mark_id or '') == ENEMY.withdrawn_mark then
+        ENEMY.current = nil
+        S.enemy = nil
+    end
+    if active_mark_id and ENEMY.mark_prewarm_id ~= active_mark_id then
+        ENEMY.mark_prewarm_id = active_mark_id
+        ENEMY.mark_prewarm = mark_list[1]
+    elseif not active_mark_id then
+        ENEMY.mark_prewarm_id, ENEMY.mark_prewarm = nil, nil
+    end
+
+    -- 目标完全由准星射线决定；没有命中锥内目标时立即隐藏卡片，命中即将到期 <=0.45s 时预热 Q 标记平滑交接。
     if (S.now or 0) >= (ENEMY.aim_at or 0) then
         ENEMY.aim_at = (S.now or 0) + 0.08
         local aim = enemy_screen_pick()
+        local now_m = S.now or 0
+        local hold_m = tonumber(CFG.enemy_hp.hold) or 8
+        local prewarm_due = (not aim) or (aim.last and (hold_m - (now_m - aim.last)) <= 0.45)
+        if prewarm_due and ENEMY.mark_prewarm and (not aim or (aim.last and (hold_m - (now_m - aim.last)) <= 0)) then
+            local mk = ENEMY.mark_prewarm
+            local mp = mk.position
+            local mkey = 'mark:' .. tostring(mk.entity)
+            local mr = ENEMY.pool[mkey]
+            if not mr then
+                mr = { key = mkey, from_mark = true, mark_id = tostring(mk.entity) }
+                ENEMY.pool[mkey] = mr
+            end
+            mr.name = tostring(mk.name or 'HOSTILE')
+            mr.hp = tonumber(mk.health) or mr.hp or 0
+            mr.max = tonumber(mk.health_max) or mr.max or mr.hp
+            mr.frac = (mr.max and mr.max > 0) and (mr.hp / mr.max) or 1
+            if type(mp) == 'table' and tonumber(mp.x) then mr.x, mr.y, mr.z = tonumber(mp.x), tonumber(mp.y), tonumber(mp.z) end
+            mr.last = now_m
+            aim = mr
+        end
         if (S.now or 0) >= (ENEMY.rawlog_at or 0) then
             ENEMY.rawlog_at = (S.now or 0) + 1
             local ar = S.aim_raw
@@ -6073,6 +6195,8 @@ local function on_kill_attributed(e)
             end
         end
         if v_is_player then
+            -- HOTFIX 2.8.0 (Bug 2): Cue.on_friendly_fire is hard-disabled in src/cue.lua
+            -- because victim.peer is missing in kill_attributed and outer guard is not local_killer-only.
             local vpeer = type(victim) == 'table' and victim.peer or nil
             local same_peer = (vpeer ~= nil and e.killer_peer ~= nil and tostring(vpeer) == tostring(e.killer_peer))
             local same_ent = (vid ~= nil and e.killer_entity ~= nil and vid == e.killer_entity)
@@ -6407,6 +6531,9 @@ local function draw()
 
     local ST = HUD_STATE
     ST.avatar   = S.player and (S.player.entity or S.player.unit)
+    local _life_chg, _life_ok = M3.guard.life(ST.avatar, S.hud_world, S.in_mission, S.now)
+    S.settled = _life_ok
+    ST.settled = _life_ok
     if ST.avatar~=S.hud_avatar then
         if S.hud_avatar then S.incoming,S.pips,S.call_ids={},{},{} end
         S.hud_avatar=ST.avatar
@@ -7254,7 +7381,11 @@ local function tick(dt)
     S.now = S.now + dt
 
     -- 音频队列推进：即使在暂停绘制/开图期间也不卡串联播报与资源释放
-    pcall(Cue.tick_queue, S.now)
+    M3.guard.run('cue_tick', Cue.tick_queue, S.now)
+
+    -- Slice 1 (P0): Adaptive 120 <-> 30 Hz fx gate (decoupled from Hub data sampling rate)
+    local fx_due, fx_hz = M3.guard.fx_step(dt, CFG.fx_rate or 'auto', S.last_frame_ms)
+    S.fx_due, S.fx_hz = fx_due, fx_hz
 
     -- [0.15.23] 绘图暂停期间整帧跳过，等退避结束自动恢复（原来会永久关闭 HUD）。
     if S.hud_off_until then
@@ -7316,7 +7447,7 @@ local function tick(dt)
         return
     end
 
-    enemy_tick()
+    M3.guard.run('enemy_tick', enemy_tick)
 
     -- [1.0.37] 瞄准数据 30Hz 采样：Hub 的 aim() 租约本来就是逐帧更新，
     -- 原来只在 10Hz 块里读，是「切镜慢半拍、准星一顿一顿」的根源。
@@ -7325,7 +7456,7 @@ local function tick(dt)
     do
         local now30 = S.now or 0
         if now30 >= (S.aim_t or 0) then
-            S.aim_t = now30 + 1 / 60
+            S.aim_t = now30 + 1 / 30
             M.refresh_player()
             M.refresh_aim()
         end

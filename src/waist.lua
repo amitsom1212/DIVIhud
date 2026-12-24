@@ -104,7 +104,7 @@ do
     end
 
     local function fill(x, y, w, h, color, alpha)
-        rect(x, y, max(0.01, w), h, color, w > 0 and alpha or 0)
+        rect(x, y, max(1, w), h, color, w > 0 and alpha or 0)
     end
 
     local function shimmer(x, y, w, h, start_at, now, color)
@@ -324,26 +324,25 @@ do
         local top_gloss = { 238, 246, 255 }
         local end_cap = { 244, 255, 255 }
         rect(x - 1.5 * s, y - 1.5 * s, w + 3 * s, bh + 3 * s, trough, 145)
+        -- Slice 1 (P0): Fixed rect count across all 15 segments (alpha=0, w>=1 when empty)
+        -- to prevent MDL3 from dropping zero-area rects and rebuilding the ordered canvas.
         for i = 1, count do
             local sx = x + (i - 1) * (seg_w + gap) + floor((i - 1) / 5) * (group_gap - gap)
             local hp = clamp(fraction * count - i + 1, 0, 1)
             local ghost = clamp(trail * count - i + 1, 0, 1)
+            local has_ghost = ghost > hp + 0.01
+            local has_hp = hp > 0
             local lost_bg = (band > 0 or ghost > hp) and TD2_BREAK_RED or slot_dark
-            rect(sx, y, seg_w, bh, lost_bg, (band > 0 or ghost > hp) and 138 or 158)
-            if ghost > hp + 0.01 then
-                fill(sx + seg_w * hp, y, seg_w * (ghost - hp), bh, TD2_WHITE, 238)
-            end
-            if hp > 0 then
-                fill(sx, y, seg_w * hp, bh, bar_color, 248)
-                fill(sx, y, seg_w * hp, max(1, 1.1 * s), top_gloss, 172)
-            end
+            rect(sx, y, max(1, seg_w), bh, lost_bg, (band > 0 or ghost > hp) and 138 or 158)
+            rect(sx + seg_w * hp, y, max(1, seg_w * (ghost - hp)), bh, TD2_WHITE, has_ghost and 238 or 0)
+            rect(sx, y, max(1, seg_w * hp), bh, bar_color, has_hp and 248 or 0)
+            rect(sx, y, max(1, seg_w * hp), max(1, 1.1 * s), top_gloss, has_hp and 172 or 0)
         end
-        if fraction > 0.005 then
-            local live_i = min(count, math.ceil(fraction * count))
-            local live_sx = x + (live_i - 1) * (seg_w + gap) + floor((live_i - 1) / 5) * (group_gap - gap)
-            local cap_x = live_sx + seg_w * clamp(fraction * count - live_i + 1, 0, 1) - 1.5 * s
-            rect(clamp(cap_x, x, x + w - 1.5 * s), y - 0.5 * s, max(1.2, 1.5 * s), bh + 1 * s, end_cap, 245)
-        end
+        local has_cap = fraction > 0.005
+        local live_i = has_cap and min(count, math.ceil(fraction * count)) or 1
+        local live_sx = x + (live_i - 1) * (seg_w + gap) + floor((live_i - 1) / 5) * (group_gap - gap)
+        local cap_x = live_sx + seg_w * clamp(fraction * count - live_i + 1, 0, 1) - 1.5 * s
+        rect(clamp(cap_x, x, x + w - 1.5 * s), y - 0.5 * s, max(1.2, 1.5 * s), bh + 1 * s, end_cap, has_cap and 245 or 0)
 
         -- 3. Layer 3: Stamina-reserved bottom hairline (real stamina / weapon heat / decorative orange rule)
         local st_val = number(state.stamina)

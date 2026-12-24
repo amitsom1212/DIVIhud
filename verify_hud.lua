@@ -242,6 +242,11 @@ assert(S.stratagems[1].icon == s124 and S.stratagems[2].icon == s69)
 assert(S.stratagems[3].icon == 's100')
 assert(S.stratagems[4].icon == false and S.stratagems[4].cooldown_left == 286)
 assert(S.squad_strats.buddy[1].icon == s124 and S.squad_strats.buddy[1].type == 127)
+-- Bug 1 regression (2.8.0): CarryableBombSting (Stone Burner) must NOT map to portable hellbomb (s123)
+assert(hud.lookup({ name = 'carryablebombsting' }) ~= 's123', 'stone_burner must be separated from s123')
+assert(hud.lookup({ name = 'CarryableBombSting' }) == 's14', 'stone_burner temp fallback expected s14')
+assert(hud.lookup({ name = 'hellbombbackpack' }) == 's123', 'portable hellbomb must remain s123')
+assert(hud.lookup({ name = 'piercer_rifle_sting' }) == 's144', 'piercer_rifle_sting baseline pending live dump for shield breaker')
 S.now = 3.5
 hud.refresh_stratagems()
 assert(calls == 1)
@@ -1280,24 +1285,27 @@ do
     Q.update(base_st(220.0, { position = { x = 2, y = 0, z = 0 }, rounds = 30, weapon = 1 }))
     assert(#played == 1 and played[1].ns == NS_EASTER)
 
-    -- 11d. Friendly-fire P0 preemption (halts active easter; self-kill ignored)
+    -- 11d. Friendly-fire P0 HOTFIX 2.8.0: disabled to eliminate false positives (must NOT emit vx_tk_kill/vx_tk_rogue)
     Q.reset_mission()
     Q.update(base_st(0.0, { position = { x = 0, y = 0, z = 0 }, rounds = 30, weapon = 1 })); drain_current(0.0)
     Q.update(base_st(62.0, { position = { x = 0, y = 0, z = 0 }, rounds = 30, weapon = 1 }))
     assert(Q.debug_state().cur and Q.debug_state().cur.prio == 3)
     local h_before_tk = played[#played].h
     local ff_n = #played
+    local halt_n = #halted
     S.in_mission, S.ui_open, S.now = true, false, 63.0
     -- Self-kill must NOT trigger friendly fire
     hud.kill_attributed({ enemy = false, killer_self = true, local_killer = true, victim_is_player = true, victim_name = 'Helldiver' })
-    assert(#played == ff_n)
-    -- Player killing another player triggers P0 preemption!
+    assert(#played == ff_n and #halted == halt_n)
+    -- Non-self player kill must also stay suppressed while HOTFIX 2.8.0 is active
     hud.kill_attributed({ enemy = false, killer_self = false, local_killer = true, killer_peer = 'p1',
         victim = { peer = 'p2', entity = 202, name = 'Helldiver' }, victim_name = 'Helldiver' })
-    assert(#halted >= 1 and halted[#halted] == h_before_tk and played[#played].key == 'sfx_glitch')
-    info_state[played[#played].h] = 'ended'; Q.tick_queue(63.15); Q.tick_queue(63.30)
-    assert(in_set(played[#played].key, { 'vx_tk_kill', 'vx_tk_rogue' }))
-    drain_current(63.30)
+    assert(#played == ff_n and #halted == halt_n)
+    -- Direct call must be a no-op and never emit sfx_glitch / vx_tk_kill / vx_tk_rogue
+    Q.on_friendly_fire({ enemy = false, local_killer = true }, 63.5)
+    assert(#played == ff_n and #halted == halt_n and not in_set(played[#played].key, { 'vx_tk_kill', 'vx_tk_rogue' }))
+    assert(Q.debug_state().cur and Q.debug_state().cur.prio == 3)
+    drain_current(63.5)
 
     -- 11e. Stratagem quips, spore Kelso ex_k_blind, recovery ex_k_scratch, weak point, mission_ended outro
     Q.reset_mission()
@@ -1373,7 +1381,8 @@ do
     -- Count 15 distinct TD2 health segment slots on base canvas
     local slot_w, seg_list = {}, {}
     for _, d in ipairs(R.canvas.draws) do
-        if d.kind == 'rect' and d.y == R.LAY.health_y and math.abs(d.h - R.LAY.hp_h) < 0.01 then
+        if d.kind == 'rect' and d.y == R.LAY.health_y and math.abs(d.h - R.LAY.hp_h) < 0.01
+            and (not d.color or d.color[4] == nil or d.color[4] > 0) then
             local kx = math.floor(d.x * 10 + 0.5)
             local entry = slot_w[kx]
             if not entry then
@@ -1736,6 +1745,128 @@ do
     end
     C.squad.enabled = false
     P.reset()
+    R.reset()
+end
+
+-- Slice 1 (P0): Guard primitives, fixed-rect count invariance, quantized canvas_waist early-exit
+do
+    local G = hud.guard
+    assert(G, 'guard module must be exposed')
+    local t_clk = 100.0
+    G.set_clock(function() return t_clk end)
+    G.reset_circuits()
+    -- Single error opens circuit for 2s
+    local ok, err = G.run('m_err', function() error('boom') end)
+    assert(not ok and tostring(err):find('boom', 1, true))
+    assert(G.circuit_state('m_err').open and G.circuit_state('m_err').backoff == 4)
+    local ok2, why2 = G.run('m_err', function() return 1 end)
+    assert(not ok2 and why2 == 'circuit_open')
+    t_clk = 102.5
+    -- Second error escalates backoff 2 -> 4 -> 8
+    local ok3 = G.run('m_err', function() error('boom2') end)
+    assert(not ok3 and G.circuit_state('m_err').backoff == 8)
+    -- Single >=50ms stall trips circuit immediately
+    local ok_s, res_s = G.run('m_slow1', function() t_clk = t_clk + 0.055; return 42 end)
+    assert(ok_s and res_s == 42 and G.circuit_state('m_slow1').open)
+    -- Three consecutive >=6ms calls trip circuit
+    for i = 1, 2 do
+        G.run('m_slow3', function() t_clk = t_clk + 0.007 end)
+        assert(not G.circuit_state('m_slow3').open)
+    end
+    G.run('m_slow3', function() t_clk = t_clk + 0.007 end)
+    assert(G.circuit_state('m_slow3').open)
+    -- Stable calls reset backoff back to 2
+    t_clk = t_clk + 20
+    for i = 1, 10 do G.run('m_err', function() return true end) end
+    assert(G.circuit_state('m_err').backoff == 2)
+    G.reset_circuits()
+    G.set_clock(nil)
+
+    -- 1.2s respawn / world-switch settle guard (scalars only)
+    G.life_reset()
+    local chg, setl = G.life(101, 'w1', true, 10.0)
+    assert(chg and not setl and math.abs(G.settle_remaining(10.0) - 1.2) < 0.001)
+    assert(not G.settled(11.1) and G.settled(11.21))
+    chg, setl = G.life(101, 'w1', true, 11.3)
+    assert(not chg and setl)
+    chg, setl = G.life(102, 'w1', true, 12.0)
+    assert(chg and not setl and not G.settled(13.0) and G.settled(13.21))
+
+    -- FOV 0.5s cache + fallback 52 deg
+    G.reset_fov()
+    local fov_reads = 0
+    local mock_sr = { Application = { user_setting = function(k) fov_reads = fov_reads + 1; return k == 'vertical_fov' and 70 or nil end } }
+    local d1, r1 = G.fov(mock_sr, 1.0)
+    local d2 = G.fov(mock_sr, 1.3)
+    assert(d1 == 70 and d2 == 70 and fov_reads == 1 and math.abs(r1 - math.rad(70)) < 1e-6)
+    G.fov(mock_sr, 1.6)
+    assert(fov_reads == 2)
+    G.reset_fov()
+    local df = G.fov(nil, 2.0)
+    assert(df == 52)
+
+    -- 120 <-> 30 Hz hysteresis adaptive fx_step
+    G.fx_reset()
+    local hz
+    for i = 1, 7 do _, hz = G.fx_step(1 / 60, 'auto', 9.0); assert(hz == 120) end
+    _, hz = G.fx_step(1 / 60, 'auto', 9.0); assert(hz == 30)
+    for i = 1, 29 do _, hz = G.fx_step(1 / 60, 'auto', 3.0); assert(hz == 30) end
+    _, hz = G.fx_step(1 / 60, 'auto', 3.0); assert(hz == 120)
+    local due_bad = G.fx_step(5.0, 'auto', 3.0)
+    assert(not due_bad)
+
+    -- same_pixels length mismatch guard & quantization
+    local ps = G.pixel_slot()
+    assert(not G.same_pixels(ps, 3, 10.2, 20.4, 'ok'))
+    assert(G.same_pixels(ps, 3, 10.4, 20.1, 'ok'))
+    assert(not G.same_pixels(ps, 2, 10.4, 20.1))
+
+    -- Fixed-rect count invariance on Waist 15-seg HP bar & canvas_waist early-exit
+    R.reset()
+    screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
+    R.begin(1920)
+    local function rect_count(cv, y0, y1)
+        local n = 0
+        for _, d in ipairs(cv.draws) do
+            if d.kind == 'rect' and (not y0 or (d.y >= y0 and d.y <= y1)) then n = n + 1 end
+        end
+        return n
+    end
+    local prev_rm = C.reduce_motion
+    C.reduce_motion = true
+    local s1 = { now = 20.0, avatar = 77, weapon = 1, valid_hp = true, health = 1.0,
+        rounds = 30, capacity = 30, mags = 4, grenades = 2, stims = 4, stratagems = {} }
+    R.dirty = true; R.hud(s1)
+    local rc_100 = rect_count(R.canvas, R.LAY.health_y - 2, R.LAY.health_y + R.LAY.hp_h + 2)
+    s1.now = 20.05; s1.health = 0.45; R.dirty = true; R.hud(s1)
+    local rc_45 = rect_count(R.canvas, R.LAY.health_y - 2, R.LAY.health_y + R.LAY.hp_h + 2)
+    s1.now = 20.10; s1.health = 0.0; R.dirty = true; R.hud(s1)
+    local rc_0 = rect_count(R.canvas, R.LAY.health_y - 2, R.LAY.health_y + R.LAY.hp_h + 2)
+    C.reduce_motion = prev_rm
+    assert(rc_100 == rc_45 and rc_45 == rc_0,
+        string.format('waist fixed rect count broke: %d vs %d vs %d', rc_100, rc_45, rc_0))
+    -- Identical frame skips canvas_waist redraw via same_pixels early-exit
+    s1.now = 20.11; s1.health = 0.8; R.dirty = true; R.hud(s1)
+    local commits_a = R.canvas_waist.commits
+    s1.now = 20.12; R.hud(s1)
+    assert(R.canvas_waist.commits == commits_a, 'identical frame must skip canvas_waist redraw')
+    s1.now = 20.13; s1.rounds = 29; R.hud(s1)
+    assert(R.canvas_waist.commits == commits_a + 1, 'ammo change must redraw canvas_waist')
+    -- Fixed-rect count invariance on enemy_card (heavy 10-seg + normal)
+    for _, emax in ipairs({ 2000, 400 }) do
+        local ec_counts = {}
+        for _, frac in ipairs({ 1.0, 0.5, 0.05 }) do
+            R.reset(); R.begin(1920)
+            local es = { now = 21.0, avatar = 78, weapon = 1, valid_hp = true, health = 0.9,
+                rounds = 30, capacity = 30, mags = 4, grenades = 2, stims = 4, stratagems = {},
+                enemies = { { key = 5, name = 'TEST', name_en = 'TEST', sx = 960, sy = 380,
+                    hp = math.floor(emax * frac), max = emax, frac = frac } } }
+            R.dirty = true; R.hud(es)
+            ec_counts[#ec_counts + 1] = rect_count(R.canvas_target)
+        end
+        assert(ec_counts[1] == ec_counts[2] and ec_counts[2] == ec_counts[3],
+            'enemy_card fixed rect count broke for max=' .. emax)
+    end
     R.reset()
 end
 
