@@ -21,7 +21,7 @@ def verify_archive(path, font_profile="borda"):
     original_manifest = json.loads(base["manifest.json"])
     manifest = json.loads(release["manifest.json"])
     assert UUID(manifest["Guid"]) == UUID(original_manifest["Guid"])
-    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 19
+    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 20
     assert "DIVIhud" in manifest["Name"] and VERSION in manifest["Name"]
     assert "licenses/MITNC-1.0.txt" in release, "Both builds must ship licenses/MITNC-1.0.txt"
     mitnc_text = release["licenses/MITNC-1.0.txt"].decode("utf-8")

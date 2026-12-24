@@ -1,4 +1,4 @@
-"""Build Arsenal ZIPs for DIVIhud 2.8.5 (projection fix, enemy tail lookup, hitmarker anchor, scan3d hidden modes, strat beam, rangefinder & ground compass)."""
+"""Build Arsenal ZIPs for DIVIhud 2.8.6 (scan3d callable probe, debug_camera_pose world-binding, bold compass, progressive scan reveal, siege_engine fix & amber strike scan rings)."""
 import argparse
 import hashlib
 import importlib.util
@@ -17,8 +17,8 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.5.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.5-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.6.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.6-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
@@ -29,7 +29,7 @@ HOLOHUD_PATCH0 = get_path(
 )
 SCAN3D_MATERIAL_ID = 0x1A546173117E32AD  # content/HolographicHUD/material/scan_root (authorized 2026-12-24 by Ahkmenrah)
 MOD = "mods/local/division_hud"
-VERSION = "2.8.5"
+VERSION = "2.8.6"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -256,7 +256,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     if scan3d_res is not None:
         patched, gpu = append_extra_resources(patched, gpu, [scan3d_res])
     manifest = json.loads(base["manifest.json"])
-    manifest["Version"] += 19
+    manifest["Version"] += 20
     mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
     holo_auth_bytes = (ROOT / "licenses" / "HolographicHUD-scan-shader-AUTH.txt").read_bytes()
     if profile == "ofl":
@@ -280,6 +280,23 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
         )
         changelog_en = (
             f"# {VERSION} (DIVIhud Public)\n\n"
+            "- **[P0 Fix] `scan3d` Native API Probe**: Replaced rigid `type()=='table'` / `'function'` checks with "
+            "`rawget` (supporting `sr.*` and `_G.*`) + `is_ns` (`table`/`userdata`) + `callable` (`__call` metatable), "
+            "resolving the false `ProceduralMesh/RenderBuffer API missing` skip on MDL3.6, and added exact per-field "
+            "`type(...)` diagnostics on any missing field.\n"
+            "- **[P0 Fix] World-Bound Camera & Projection**: Upgraded `M.get_camera()` to match the active main render "
+            "camera via `World.debug_camera_pose` (`dist^2 <= 16`, `dot >= 0.98`, minimizing `dist^2 + 100*(1-dot)`), "
+            "aligning `M3.project_fn` culling against that exact pose plus one-shot `proj_diag:` logging so the ground "
+            "compass and enemy lock markers stay welded to 3D world space across camera rotation.\n"
+            "- **[P1] Brighter, Bolder Ground Compass**: Upgraded ticks and letters to crisp pure white (`#F8FAFC`) with "
+            "amber-orange North (`#E86C2A`), thicker strokes (`1.7/2.3/2.8*s`), and thin dark backing shadows.\n"
+            "- **[P1] Progressive Scan Reveal**: Enemy lock brackets now reveal smoothly over `0.55s` from expanded, "
+            "misty capture state into crisp tight lock with rising 1px stem and sharpening distance readout.\n"
+            "- **[P1 Fix] Sealed `siege_engine` Bypass**: Routed marker prewarm (`L6654`), `enemy_card` fallback, and "
+            "`Pulse.poll` through `enemy_name()` (`siege_engine` -> localized name / `SIEGE ENGINE`).\n"
+            "- **[P2] Amber 3D Strike Scan Rings**: Reused authorized `scan_root` (`mode 0.01`, `#E86C2A`) for active "
+            "`D.strikes()` landing zones, yielding seamlessly back to 2D dual caution rings when unavailable.\n\n"
+            "# 2.8.5 (DIVIhud Public)\n\n"
             "- **[P0 Fix] Projection & Backface Culling Alignment**: Unified `M3.project_fn` with `enemy_bar_screen` + `enemy_card` "
             "(strict `depth > 0.5` culling, `NaN/Inf` guard, and physical-to-`1920x1080` reference pixel conversion `* M3.px, * M3.py`), "
             "fixing misplaced pulse lock brackets at 1440p/ultrawide and behind-camera mirroring. Added subtle translucent holo backing "

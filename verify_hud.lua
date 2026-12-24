@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.8.5' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.6' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -2216,9 +2216,9 @@ do
     local ps = { now = 68.30, avatar = 207, weapon = 1, valid_hp = true, health = 0.9,
         rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
         pulse_entities = {
-            { x = -3, y = 12, z = 0.6, max_health = 300, dist = 12, t = 68.30 },
-            { x = 0, y = 14, z = 0.8, max_health = 750, dist = 14, t = 68.30 },
-            { x = 3, y = 16, z = 1.0, max_health = 2200, dist = 16, t = 68.30 },
+            { x = -3, y = 12, z = 0.6, max_health = 300, dist = 12, t = 68.30, reveal_age = 0.55 },
+            { x = 0, y = 14, z = 0.8, max_health = 750, dist = 14, t = 68.30, reveal_age = 0.55 },
+            { x = 3, y = 16, z = 1.0, max_health = 2200, dist = 16, t = 68.30, reveal_age = 0.55 },
         },
         project_fn = function(x, y, z) local dd = y + 4; return 960 + x * 460 / dd, 560 - (z - 1.1) * 460 / dd, dd end }
     R.dirty = true; R.hud(ps)
@@ -2318,7 +2318,7 @@ do
     P3.reset()
     local pb_s = { now = 80.0, avatar = 301, weapon = 1, valid_hp = true, health = 0.9,
         rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
-        pulse_entities = { { x = 0, y = 12, z = 0.6, max_health = 2200, dist = 12, t = 80.0 } },
+        pulse_entities = { { x = 0, y = 12, z = 0.6, max_health = 2200, dist = 12, t = 80.0, reveal_age = 0.55 } },
         project_fn = function() return 960, 400, 12 end }
     R.dirty = true; R.hud(pb_s)
     local has_backing = false
@@ -2400,7 +2400,168 @@ do
     R.reset()
 end
 
--- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.5 TD2 features.
+-- 2.8.6 regression suite:
+--   1) scan3d callable/__call/rawget(_G) probe + per-field type diag + amber strike 3D scan rings
+--   2) M.get_camera() debug_camera_pose selection + +/-45 deg camera rotation invariance
+--   3) Brightened, thicker Arc.draw_compass (#F8FAFC / #E86C2A North / shadow backing)
+--   4) Pulse progressive reveal (0.05s fuzzy expanded -> 0.55s tight crisp lock)
+--   5) siege_engine bypasses sealed (enemy_name / mark_prewarm / Pulse.poll)
+--   6) Arc.draw_strikes skips duplicate 2D rings when ctx.scan3d_strikes_live=true
+do
+    local S3, P3, A = R.scan3d, hud.pulse, hud.arc
+    local S = hud.state
+
+    -- (1) scan3d callable/__call + global rawget(_G, 'ProceduralMesh') + per-field diag + strike rings
+    local callable_v3 = setmetatable({}, { __call = function(_, x, y, z) return { x, y, z } end })
+    local prev_pm = rawget(_G, 'ProceduralMesh')
+    _G.ProceduralMesh = {
+        MO_VIEWPORT_VISIBLE_FLAG = 1, MO_TRIANGLE_LIST = 1, MO_VIEWPORT_CONTEXT = 1,
+        create = function() return {} end, set_materials = function() return true end,
+        set_visibility = function() return true end, set_bounding_box = function() return true end,
+        set_batch_info = function() return true end, add_resource = function() return true end,
+    }
+    local sr_alt = {
+        RenderBuffer = {
+            format = function() return 1 end, create_description = function() return {} end,
+            create_buffer = function() return {} end, update_buffer = function() return true end,
+        },
+        World = { spawn_unit = function() return {} end },
+        Vector3 = callable_v3,
+    }
+    local ok_api, _, _, _, _, diag_ok = S3.has_native_api(sr_alt)
+    assert(ok_api, 'scan3d must accept __call Vector3 & global ProceduralMesh: ' .. tostring(diag_ok))
+    _G.ProceduralMesh = prev_pm
+    local ok_bad, _, _, _, _, diag_bad = S3.has_native_api({ RenderBuffer = {}, World = {} })
+    assert(not ok_bad and diag_bad:find('RB.create_buffer=nil', 1, true), 'diag_str must list exact missing fields: ' .. tostring(diag_bad))
+    local sq, sn = S3.build_fx_quads({
+        strikes = { { kind = 'barrage', center = { x = 5, y = 10, z = 0 }, danger = 8 } },
+    }, 90.0)
+    assert(sn == 1 and sq[1].mode == 0.01 and sq[1].col[1] == 232 and sq[1].col[2] == 108 and sq[1].col[3] == 42,
+        'strike 3D ring must use mode 0.01 & TD2 amber #E86C2A')
+
+    -- (2) debug_camera_pose selection + +/-45 deg camera rotation invariance
+    local prev_sr, prev_sc = rawget(_G, 'stingray'), screen
+    screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
+    local cam_yaw = 0
+    local function rot_fwd(yaw) return { x = math.sin(yaw), y = math.cos(yaw), z = 0 } end
+    local function cam_pose_for(yaw) return { t = { x = 0, y = 0, z = 1 }, f = rot_fwd(yaw) } end
+    local c_decoy, c_main = { id = 'decoy' }, { id = 'main' }
+    _G.stingray = {
+        Application = { main_world = function() return 'mw' end },
+        World = {
+            units_by_resource = function() return { 'u_decoy', 'u_main' } end,
+            debug_camera_pose = function() return cam_pose_for(cam_yaw) end,
+        },
+        Unit = {
+            camera = function(u) return (u == 'u_main') and c_main or c_decoy end,
+        },
+        Matrix4x4 = {
+            translation = function(p) return p.t end,
+            forward = function(p) return p.f end,
+        },
+        Vector3 = function(x, y, z) return { x = x, y = y, z = z } end,
+        Camera = {
+            world_pose = function(c) return (c == c_main) and cam_pose_for(cam_yaw) or { t = { x = 50, y = 50, z = 10 }, f = { x = 0, y = -1, z = 0 } } end,
+            world_to_screen = function(_, v)
+                local f = rot_fwd(cam_yaw)
+                local rx, ry = f.y, -f.x
+                local dx, dy = v.x, v.y
+                local dep = dx * f.x + dy * f.y
+                local side = dx * rx + dy * ry
+                if dep <= 0.1 then return { x = -9999, y = -9999 } end
+                return { x = 960 + (side / dep) * 600, y = 540 - (v.z - 1) * 400 / dep }
+            end,
+        },
+    }
+    S.hud_world, S.hud_world_t = 'mw', -10
+    S.now = 91.0; S.cam_cache, S.cam_frame = nil, nil
+    cam_yaw = math.rad(-45)
+    local x_left = R.project_fn(0, 10, 1)
+    S.now = 91.1; S.cam_cache, S.cam_frame = nil, nil
+    cam_yaw = math.rad(45)
+    local x_right = R.project_fn(0, 10, 1)
+    assert(S.active_cam_src == 'debug_camera_pose', 'must select active camera via debug_camera_pose')
+    assert(x_left and x_right and x_left > 1100 and x_right < 820,
+        'world North (0,10,1) must swing across screen opposite +/-45 deg camera yaw: ' .. tostring(x_left) .. ' vs ' .. tostring(x_right))
+    _G.stingray, screen = prev_sr, prev_sc
+    S.cam_cache, S.cam_frame = nil, nil
+
+    -- (3) Brightened, thicker ground compass check
+    local c_lines, has_w, has_a, has_sh = 0, false, false, false
+    local max_th = 0
+    local cctx = {
+        line = function(_, _, _, _, th, col, a)
+            c_lines = c_lines + 1
+            if th > max_th then max_th = th end
+            if col[1] == 248 and col[2] == 250 and col[3] == 252 and a >= 168 then has_w = true end
+            if col[1] == 232 and col[2] == 108 and col[3] == 42 and a >= 240 then has_a = true end
+            if col[1] == 10 and col[2] == 12 and col[3] == 16 and a >= 120 then has_sh = true end
+        end,
+        label = function() end,
+        project = function(x, y, z) return 960 + x * 40, 540 - y * 40, 10 end,
+        s = 1.0,
+    }
+    A.draw_compass(cctx, { x = 0, y = 0, z = 0 }, {}, 'bi')
+    assert(c_lines == 48 and has_w and has_a and has_sh and max_th >= 2.8, 'compass brightness/thickness/shadow check failed')
+
+    -- (4) Pulse progressive reveal (0.05s fuzzy capture vs 0.55s crisp tight lock)
+    R.reset(); R.begin(1920); P3.reset()
+    local function sample_reveal(rage)
+        R.reset(); R.begin(1920)
+        R.dirty = true
+        R.hud({ now = 92.0, avatar = 310, valid_hp = true, health = 0.9, rounds = 20, capacity = 30,
+            mags = 3, grenades = 2, stims = 4, stratagems = {},
+            pulse_entities = { { entity = 'r1', x = 0, y = 12, z = 0.6, max_health = 2200, dist = 12, t = 92.0, reveal_age = rage } },
+            project_fn = function() return 960, 400, 12 end })
+        local max_br, has_fog, stems = 0, false, 0
+        for _, d in ipairs(R.canvas_top.draws) do
+            if d.kind == 'line' and d.color and d.color[1] == 229 and d.color[2] == 184 and d.color[3] == 66 then
+                local dx = math.abs(d.x - 960)
+                if dx > max_br then max_br = dx end
+                if d.opts and math.abs(d.x - d.opts[1]) < 0.1 and math.abs(d.y - d.opts[2]) > 8 then stems = stems + 1 end
+            elseif d.kind == 'image' and d.name and d.name:sub(-8) == 'td2_body' then
+                has_fog = true
+            end
+        end
+        return max_br, has_fog, stems
+    end
+    local br_fuzzy, fog_fuzzy = sample_reveal(0.05)
+    local br_lock, fog_lock, stem_lock = sample_reveal(0.55)
+    assert(br_fuzzy > br_lock + 3 and fog_fuzzy and not fog_lock and stem_lock >= 1,
+        string.format('reveal failed: fuzzy=(%.1f,%s) lock=(%.1f,%s,%d)', br_fuzzy, tostring(fog_fuzzy), br_lock, tostring(fog_lock), stem_lock))
+
+    -- (5) siege_engine codename bypasses sealed
+    C.ui_lang = 'bi'
+    assert(hud.enemy_name({ name = 'siege_engine' }) == '噪轰引擎')
+    assert(hud.enemy_name({ semantic_id = 'enemy/v1/automatons/siege_engine' }) == '噪轰引擎')
+    C.ui_lang = 'en'
+    assert(hud.enemy_name({ name = 'siege_engine' }) == 'SIEGE ENGINE')
+    C.ui_lang = 'bi'
+    P3.reset()
+    P3.poll({ entities = function() return { { entity = 'se1', name = 'siege_engine', max_health = 2200, position = { x = 1, y = 10, z = 0 } } } end },
+        { x = 0, y = 0, z = 0 }, 95.0, true)
+    assert(P3.state().entities[1].name == '噪轰引擎', 'Pulse.poll leaked raw siege_engine: ' .. tostring(P3.state().entities[1].name))
+
+    -- (6) Arc.draw_strikes skips 2D rings when ctx.scan3d_strikes_live=true
+    local n_live, n_fb = 0, 0
+    local function count_strike_lines(live_flag)
+        local cnt = 0
+        A.draw_strikes({
+            scan3d_strikes_live = live_flag,
+            line = function() cnt = cnt + 1 end,
+            glyph = function() end,
+            project = function(x, y, z) return 960 + x * 20, 540 - z * 20, y + 4 end,
+            s = 1.0,
+        }, { { kind = 'barrage', center = { x = 0, y = 10, z = 0 }, danger = 6, eta = 3.0 } }, {})
+        return cnt
+    end
+    n_live = count_strike_lines(true)
+    n_fb = count_strike_lines(false)
+    assert(n_live > 0 and n_fb > n_live + 10, string.format('3D/2D strike ring handoff failed: live=%d fb=%d', n_live, n_fb))
+    R.reset()
+end
+
+-- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.6 TD2 features.
 screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
 C.scale = 0.744
 C.hud_off_x, C.hud_off_y = 0, 0
@@ -2442,10 +2603,10 @@ state = {
     pulse_banner_t0 = 9.45,
     pulse_count = 9,
     pulse_entities = {
-        { x = -4.2, y = 12, z = 0.6, max_health = 320, dist = 12, t = 10.0 },
-        { x = -1.6, y = 14, z = 0.8, max_health = 780, dist = 14, t = 10.0 },
-        { x = 2.4, y = 15, z = 0.5, max_health = 2200, dist = 16, t = 10.0 },
-        { x = 5.1, y = 16, z = 0.7, max_health = 400, dist = 18, t = 10.0 },
+        { entity = 'pe1', x = -4.2, y = 12, z = 0.6, max_health = 320, dist = 12, t = 10.0, reveal_age = 0.55 },
+        { entity = 'pe2', x = -1.6, y = 14, z = 0.8, max_health = 780, dist = 14, t = 10.0, reveal_age = 0.55 },
+        { entity = 'pe3', x = 2.4, y = 15, z = 0.5, max_health = 2200, dist = 16, t = 10.0, reveal_age = 0.55 },
+        { entity = 'pe4', x = 5.1, y = 16, z = 0.7, max_health = 400, dist = 18, t = 10.0, reveal_age = 0.08 },
     },
     position = { x = 0, y = 0, z = 0 },
     aim_raw = { camera_hit = true, impact = { x = 0, y = 39.5, z = 0 } },

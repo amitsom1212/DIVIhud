@@ -1303,12 +1303,19 @@ local function enemy_card(enemy, now, idx)
         if CFG.ui_lang == 'en' then
             local raw_en = enemy.name_en and tostring(enemy.name_en) or nil
             local name = tostring(raw_en or enemy.name or 'HOSTILE')
-            if name:find('[\128-\255]') then
-                name = (raw_en and not raw_en:find('[\128-\255]') and raw_en) or 'HOSTILE'
+            if name:find('[\128-\255]') or (M3.is_internal_code and M3.is_internal_code(name)) then
+                if M3.enemy_name then
+                    name = M3.enemy_name({ name = raw_en or enemy.name, semantic_id = enemy.sem or enemy.name })
+                else
+                    name = (raw_en and not raw_en:find('[\128-\255]') and raw_en) or 'HOSTILE'
+                end
             end
             Waist.glyph(name:upper(), tx, y + 3 * s, 12 * s, white, alpha, 'left', max_nw, true)
         else
             local name = tostring(enemy.name or 'ENEMY')
+            if M3.is_internal_code and (M3.is_internal_code(name) or M3.is_part_only_name(name)) and M3.enemy_name then
+                name = M3.enemy_name({ name = name, semantic_id = enemy.sem or name })
+            end
             text(name, tx, y + 2 * s, fit_size(name, 12 * s, max_nw, 12.5 * s), white, alpha)
         end
         Waist.glyph(right_lbl, x + w, y + 4 * s, 11 * s, is_heavy and gold or (is_elite and purple or { 222, 226, 228 }), alpha, 'right')
@@ -2209,6 +2216,7 @@ function M3.arc_draw(state, g)
             Materials.paint('td2_caution', cx, cy, cw, ch, c, a)
         end,
         project = proj,
+        scan3d_strikes_live = (M3.scan3d and type(M3.scan3d.strikes_live) == 'function' and M3.scan3d.strikes_live() == true) or false,
         s = s,
         lang = CFG.ui_lang or 'bi',
     }
@@ -2774,7 +2782,7 @@ end
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.8.5', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.6', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -4664,6 +4672,25 @@ local function hud_world_paused(w)
     return (now - (S.hud_world_t or -1e9)) < 3.0
 end
 
+local function vec3_xyz(sr, v)
+    if v == nil then return nil end
+    local function comp(axis, idx)
+        local okc, val = pcall(function() return v[axis] end)
+        if okc and tonumber(val) then return tonumber(val) end
+        local fn = type(sr.Vector3) == 'table' and sr.Vector3[axis] or nil
+        if type(fn) == 'function' then
+            local ok2, v2 = pcall(fn, v)
+            if ok2 and tonumber(v2) then return tonumber(v2) end
+        end
+        local ok3, v3 = pcall(function() return v[idx] end)
+        if ok3 and tonumber(v3) then return tonumber(v3) end
+        return nil
+    end
+    local x, y, z = comp('x', 1), comp('y', 2), comp('z', 3)
+    if x and y and z then return x, y, z end
+    return nil
+end
+
 function M.get_camera()
     local sr = rawget(_G, 'stingray') or rawget(_G, 's3d')
     if type(sr) ~= 'table' then return nil end
@@ -4684,12 +4711,57 @@ function M.get_camera()
     local n = 0
     for _ in pairs(units) do n = n + 1 end
     if n == 0 then return nil end
-    if n == 1 then
+    local act_pos, act_fwd, act_src = nil, nil, 'fallback'
+    -- 2.8.6 (P0 world-binding fix): Match active main render camera via World.debug_camera_pose
+    -- (dist^2 <= 16, dot >= 0.98, minimizing dist^2 + 100 * max(0, 1 - dot)).
+    if type(sr.World.debug_camera_pose) == 'function' and type(sr.Camera) == 'table'
+        and type(sr.Camera.world_pose) == 'function' and type(sr.Matrix4x4) == 'table'
+        and type(sr.Matrix4x4.translation) == 'function' and type(sr.Matrix4x4.forward) == 'function' then
+        local okdp, dpose = pcall(sr.World.debug_camera_pose, w)
+        if okdp and dpose ~= nil then
+            local okat, atv = pcall(sr.Matrix4x4.translation, dpose)
+            local okaf, afv = pcall(sr.Matrix4x4.forward, dpose)
+            local ax, ay, az, fx, fy, fz
+            if okat then ax, ay, az = vec3_xyz(sr, atv) end
+            if okaf then fx, fy, fz = vec3_xyz(sr, afv) end
+            if ax and ay and az and fx and fy and fz then
+                local best, best_err = nil, nil
+                local cnt = 0
+                for _, u in pairs(units) do
+                    if cnt >= 64 then break end
+                    cnt = cnt + 1
+                    local okc, c1 = pcall(sr.Unit.camera, u, 1)
+                    if okc and c1 then
+                        local okp, cpose = pcall(sr.Camera.world_pose, c1)
+                        if okp and cpose ~= nil then
+                            local okct, ctv = pcall(sr.Matrix4x4.translation, cpose)
+                            local okcf, cfv = pcall(sr.Matrix4x4.forward, cpose)
+                            local x, y, z, a, b, c
+                            if okct then x, y, z = vec3_xyz(sr, ctv) end
+                            if okcf then a, b, c = vec3_xyz(sr, cfv) end
+                            if x and y and z and a and b and c then
+                                local dist2 = (ax - x) * (ax - x) + (ay - y) * (ay - y) + (az - z) * (az - z)
+                                local dot = fx * a + fy * b + fz * c
+                                local err = dist2 + 100 * math.max(0, 1 - dot)
+                                if dist2 <= 16 and dot >= 0.98 and (not best_err or err < best_err) then
+                                    best, best_err, cu = c1, err, u
+                                    act_pos = { x = x, y = y, z = z }
+                                    act_fwd = { x = a, y = b, z = c }
+                                end
+                            end
+                        end
+                    end
+                end
+                if best then cam, act_src = best, 'debug_camera_pose' end
+            end
+        end
+    end
+    if not cam and n == 1 then
         for _, u in pairs(units) do cu = u; break end
         local ok1, c1 = pcall(sr.Unit.camera, cu, 1)
         if not ok1 or not c1 then return nil end
-        cam = c1
-    else
+        cam, act_src = c1, 'single_cam'
+    elseif not cam then
         if (S.cam_pick_n ~= n) or now >= (tonumber(S.cam_pick_t) or 0) or not S.cam_pick_cam then
             S.cam_pick_n, S.cam_pick_t = n, now + 0.5
             local ax, ay = tonumber(S.cross_x), tonumber(S.cross_y)
@@ -4744,6 +4816,21 @@ function M.get_camera()
         end
     end
     if not cam then return nil end
+    if not act_pos and type(sr.Camera) == 'table' and type(sr.Camera.world_pose) == 'function'
+        and type(sr.Matrix4x4) == 'table' and type(sr.Matrix4x4.translation) == 'function'
+        and type(sr.Matrix4x4.forward) == 'function' then
+        local okp, cpose = pcall(sr.Camera.world_pose, cam)
+        if okp and cpose ~= nil then
+            local okct, ctv = pcall(sr.Matrix4x4.translation, cpose)
+            local okcf, cfv = pcall(sr.Matrix4x4.forward, cpose)
+            local x, y, z, a, b, c
+            if okct then x, y, z = vec3_xyz(sr, ctv) end
+            if okcf then a, b, c = vec3_xyz(sr, cfv) end
+            if x and y and z then act_pos = { x = x, y = y, z = z } end
+            if a and b and c then act_fwd = { x = a, y = b, z = c } end
+        end
+    end
+    S.active_cam_pos, S.active_cam_fwd, S.active_cam_src, S.cams_n = act_pos, act_fwd, act_src, n
     S.cam_cache, S.cam_frame = cam, now
     -- [1.0.65 诊断] 换图后相机选择：打印相机数量、每个相机把参考点投到屏幕的坐标与误差。
     -- 只写日志（10 秒最多一行），确认问题后删除。
@@ -4847,14 +4934,16 @@ function M.project_pos(cam, sr, x, y, z)
     return nil
 end
 
--- 2.8.5 (Bug #1 fix): Unified reference-pixel projection aligned with enemy_bar_screen + enemy_card!
--- Performs depth > 0.5 backface culling, NaN/Inf guard, and scales physical px -> 1920x1080 reference px.
+-- 2.8.6 (P0 world-binding fix): Unified reference-pixel projection using the exact active
+-- render camera pose (S.active_cam_pos/fwd from debug_camera_pose, fallback S.aim_cam/fwd).
+-- Includes one-shot forced `proj_diag:` log for instant live math verification.
 M3.project_fn = function(x, y, z)
     local cam, sr2 = M.get_camera()
     if not cam then return nil end
     local sx, sy = M.project_pos(cam, sr2, x, y, z)
     if not (sx and sy) then return nil end
-    local ac, fwd = S.aim_cam, S.aim_fwd
+    local ac = S.active_cam_pos or S.aim_cam
+    local fwd = S.active_cam_fwd or S.aim_fwd
     local depth = nil
     if type(ac) == 'table' and type(fwd) == 'table' then
         local cx, cy, cz = tonumber(ac.x), tonumber(ac.y), tonumber(ac.z)
@@ -4872,6 +4961,16 @@ M3.project_fn = function(x, y, z)
     local py = tonumber(M3.py) or 1
     if px <= 0 then px = 1 end
     if py <= 0 then py = 1 end
+    if not S.proj_diag_logged then
+        S.proj_diag_logged = true
+        local mp = (type(S.player) == 'table' and S.player.position) or {}
+        log(string.format('proj_diag: cams=%s src=%s cam=(%.1f,%.1f,%.1f) me=(%.1f,%.1f,%.1f) raw=(%.1f,%.1f) depth=%s px=%.3f py=%.3f ref=%sx%s',
+            tostring(S.cams_n), tostring(S.active_cam_src),
+            tonumber(ac and ac.x) or 0, tonumber(ac and ac.y) or 0, tonumber(ac and ac.z) or 0,
+            tonumber(mp.x) or 0, tonumber(mp.y) or 0, tonumber(mp.z) or 0,
+            sx, sy, depth and string.format('%.2f', depth) or 'nil',
+            px, py, tostring(M3.sw), tostring(M3.sh)), true)
+    end
     return sx * px, sy * py, depth
 end
 
@@ -5382,6 +5481,7 @@ local function enemy_name(e)
     end
     return '敌人'
 end
+M3.enemy_name = enemy_name
 
 local function enemy_heavy_hp()
     return tonumber(CFG.enemy_hp and CFG.enemy_hp.heavy_hp) or 1000
@@ -6493,25 +6593,6 @@ local function live_world()
     return sr, w
 end
 
-local function vec3_xyz(sr, v)
-    if v == nil then return nil end
-    local function comp(axis, idx)
-        local okc, val = pcall(function() return v[axis] end)
-        if okc and tonumber(val) then return tonumber(val) end
-        local fn = type(sr.Vector3) == 'table' and sr.Vector3[axis] or nil
-        if type(fn) == 'function' then
-            local ok2, v2 = pcall(fn, v)
-            if ok2 and tonumber(v2) then return tonumber(v2) end
-        end
-        local ok3, v3 = pcall(function() return v[idx] end)
-        if ok3 and tonumber(v3) then return tonumber(v3) end
-        return nil
-    end
-    local x, y, z = comp('x', 1), comp('y', 2), comp('z', 3)
-    if x and y and z then return x, y, z end
-    return nil
-end
-
 local function live_bind(r, sr, w)
     local ty = tostring(r.type or ''):lower()
     if #ty ~= 16 then return false end
@@ -6651,7 +6732,8 @@ local function enemy_tick()
                 mr = { key = mkey, from_mark = true, mark_id = tostring(mk.entity) }
                 ENEMY.pool[mkey] = mr
             end
-            mr.name = tostring(mk.name or 'HOSTILE')
+            mr.sem = tostring(mk.name or '')
+            mr.name = enemy_name({ name = mk.name, semantic_id = mk.name, sem = mk.name })
             mr.hp = tonumber(mk.health) or mr.hp or 0
             mr.max = tonumber(mk.health_max) or mr.max or mr.hp
             mr.frac = (mr.max and mr.max > 0) and (mr.hp / mr.max) or 1
@@ -7194,6 +7276,7 @@ local function draw()
     ST.backpack  = S.backpack
     ST.pack_bar  = S.pack_bar
     ST.strikes   = S.strikes
+    ST.enemy_name_fn = M3.enemy_name
     ST.aim_raw   = S.aim_raw
     ST.project_fn = M3.project_fn
     ST.avatar_unit = S.player and S.player.unit or nil
