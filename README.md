@@ -1,6 +1,6 @@
 # DIVIhud
 
-![DIVIhud 2.7.1 Cover](./assets/01_cover_banner.png)
+![DIVIhud 2.8.8 Cover](./assets/01_cover_banner.png)
 
 **A Division 2-inspired tactical HUD & SHD Joint Radio Suite for *Helldivers 2*.**  
 Built for **pure Lua 5.1**, **MDL3.6**, and **HD2 Data Hub 0.7.5**.
@@ -11,7 +11,7 @@ Built for **pure Lua 5.1**, **MDL3.6**, and **HD2 Data Hub 0.7.5**.
 
 ## Downloads
 
-- **GitHub Releases (this repo)**: **`DIVIhud-2.7.0.zip`** — full **Borda Medium** typography edition (SHA-256 prefix: `f3ca654303d79b97`). *(Source code on `main` / PR tracks **`2.7.1`**, adding the in-game EN/Bilingual/ZH switch.)*
+- **GitHub Releases (this repo)**: **`DIVIhud-2.8.8.zip`** — latest release (**Borda Medium** edition), featuring the authorized **`scan_root` 3D holographic scan wave**, **3 consecutive pulse scan waves**, **kill/weakspot impact feedback**, unified display-font rangefinder & threat banner numerals, and the **repositioned upper-right safe-zone damage count column**.
 - **NexusMods / AyakaMods**: Public **SIL OFL 1.1 (`Rajdhani`)** edition for platforms requiring open-licensed fonts.
 
 ---
@@ -37,7 +37,7 @@ Built for **pure Lua 5.1**, **MDL3.6**, and **HD2 Data Hub 0.7.5**.
 ## Requirements & Installation
 
 1. Install **[MDL3.6 Preview](https://github.com/Zer0TheObserver/MDL3-preview/releases/tag/A8FQ)** *(includes **HD2 Data Hub 0.7.5**)* at highest priority. Remove or disable any older `MDL3 3.0` package first.
-2. Download `DIVIhud-2.7.0.zip` from [Releases](https://github.com/amitsom1212/DIVIhud/releases) and import it into Arsenal (disable older `DivisionHUD` versions first).
+2. Download `DIVIhud-2.8.8.zip` from [Releases](https://github.com/amitsom1212/DIVIhud/releases) and import it into Arsenal (disable older `DivisionHUD` versions first).
 3. Enable `Division HUD` and deploy.
 4. Configure everything in-game under **ESC → MDL3.6 Settings → DIVIhud**.
 
@@ -72,5 +72,5 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for local build setup (`local_paths.exa
 - **Free & Open-Source (`MITNC-1.0` — MIT + NO CLAUDE)**: See [LICENSE](./LICENSE). Standard MIT permissions apply to everyone worldwide, expressly excluding Anthropic, PBC, its affiliates, employees/contractors acting on its behalf, crawlers/training/evaluation pipelines, and Claude / Claude Code products.
 - **Third-Party Assets**: All game-referenced names, text, voice lines, SFX, icons, and textures remain the sole property of their respective copyright holders and studios (**Ubisoft / Massive Entertainment**, **Arrowhead Game Studios / Sony Interactive Entertainment**).
 - **Original Base Author**: [@肥仔Aigo_Channel](https://space.bilibili.com/2069615?spm_id_from=333.337.0.0) (authorized independent fork).
-- **3D Scan Wave Shader (`scan_root`, `2.8.3+`)**: `content/HolographicHUD/material/scan_root` (`0x1a546173117e32ad`) from **HolographicHUD** by **Ahkmenrah** (Bilibili), used with explicit direct authorization granted on 2026-12-24 (see [licenses/HolographicHUD-scan-shader-AUTH.txt](./licenses/HolographicHUD-scan-shader-AUTH.txt)). The binary material is **not** committed to this public Git tree; release ZIPs bundle it locally via `local_config.py`, and pure Lua builds fall back cleanly to 2D pulse sweeps.
+- **3D Scan Wave Shader (`scan_root`, `2.8.3+`)**: `content/HolographicHUD/material/scan_root` (`0x1a546173117e32ad`) from **HolographicHUD** by [**@Ahkmenrah**](https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0), used with explicit direct authorization granted on 2026-12-24 (see [licenses/HolographicHUD-scan-shader-AUTH.txt](./licenses/HolographicHUD-scan-shader-AUTH.txt)). Special thanks to **@Ahkmenrah** for the `scan_root` 3D holographic scan shader authorization and for technical assistance on world-camera projection / API compatibility reference. The binary material is **not** committed to this public Git tree; release ZIPs bundle it locally via `local_config.py`, and pure Lua builds fall back cleanly to 2D pulse sweeps.
 - **Additional Attribution**: See [licenses/Pixel-Tactical-HUD.txt](./licenses/Pixel-Tactical-HUD.txt).

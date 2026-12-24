@@ -1,4 +1,4 @@
-"""Build Arsenal ZIPs for DIVIhud 2.8.7 (Y-flip world-projection fix, render-frame camera cache, 3-wave punchy pulse scan, impact hitmarkers & bold compass)."""
+"""Build Arsenal ZIPs for DIVIhud 2.8.8 (unified display numerals, upper-right damage column safe zone & @Ahkmenrah attribution)."""
 import argparse
 import hashlib
 import importlib.util
@@ -17,8 +17,8 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.7.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.7-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.8.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.8-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
@@ -29,7 +29,7 @@ HOLOHUD_PATCH0 = get_path(
 )
 SCAN3D_MATERIAL_ID = 0x1A546173117E32AD  # content/HolographicHUD/material/scan_root (authorized 2026-12-24 by Ahkmenrah)
 MOD = "mods/local/division_hud"
-VERSION = "2.8.7"
+VERSION = "2.8.8"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -256,7 +256,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     if scan3d_res is not None:
         patched, gpu = append_extra_resources(patched, gpu, [scan3d_res])
     manifest = json.loads(base["manifest.json"])
-    manifest["Version"] += 21
+    manifest["Version"] += 22
     mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
     holo_auth_bytes = (ROOT / "licenses" / "HolographicHUD-scan-shader-AUTH.txt").read_bytes()
     if profile == "ofl":
@@ -271,7 +271,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
             "(183 TD2 voice/SFX clips, 170 captions). Typeface: Rajdhani (SIL OFL 1.1). License: MITNC-1.0 "
             "(MIT + NO CLAUDE; third-party game assets belong to Ubisoft/Massive and Arrowhead/SIE). "
             "Original HUD concept credited to @肥仔Aigo_Channel (Bilibili). "
-            "3D scan wave shader (`scan_root`) used with direct authorization from Ahkmenrah (HolographicHUD). "
+            "3D scan wave shader (`scan_root`) used with direct authorization from Ahkmenrah (HolographicHUD, https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0). "
             "Requires MDL3.6 3.6.0-dev.1 and HD2 Data Hub 0.7.5."
         )
         manifest["Options"][0]["Name"] = "DIVIhud Public"
@@ -280,6 +280,16 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
         )
         changelog_en = (
             f"# {VERSION} (DIVIhud Public)\n\n"
+            "- **[P1] Unified Display Numerals (Rangefinder & Threat Banner)**: Rangefinder distance now renders cleanly as "
+            "`18.2M` via `Waist.glyph` (`Rajdhani` in Public Edition) with automatic clearance from the top backpack rail "
+            "end-cap; threat banner `%02d` counter now uses `Waist.glyph` centered seamlessly between localized words.\n"
+            "- **[P1] Upper-Right Safe-Zone Damage Column**: Repositioned `layout='column'` damage stack to `sw*0.80` / "
+            "`sh*0.54` (bottom-left origin, clamped below top-right native objective tracker `yt >= 152*s` and strictly "
+            "clear of the mid-right waist panel and threat banner).\n"
+            "- **[P2] Attribution & Release Notes**: Added formal thanks and Bilibili link for **@Ahkmenrah** "
+            "(https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0, **HolographicHUD**) for `scan_root` 3D scan "
+            "shader authorization and camera/API technical reference across `2.8.x - 2.8.8`.\n\n"
+            "# 2.8.7 (DIVIhud Public)\n\n"
             "- **[P0 Fix] World Projection Y-Flip & Render-Frame Camera Cache**: Flipped `M3.project_fn` from Stingray "
             "`world_to_screen` bottom-left origin (Y-up) into MDL3.gui top-left origin (`M3.sh - sy * py`), fixing the "
             "overhead compass \"halo\" and inverted pitch tracking; switched `M.get_camera()` caching from tick `S.now` "
@@ -435,17 +445,28 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     else:
         manifest["Name"] = f"DIVIhud {VERSION} (MDL3)"
         manifest["Description"] = (
-            "TD2 动态细节精修版（纯 Lua 5.1 + MITNC-1.0）："
+            "TD2 动态细节与 3D 全息扫描精修版（纯 Lua 5.1 + MITNC-1.0）："
             "友伤误判热修禁用、石焚器图标分离、P0 固定矩形防重建 + same_pixels 早退 + 熔断/复活守卫、"
-            "五级命中叉（含菱形收尖弱点黄叉 #E2BA54）、准星右侧四色伤害列、全类型背包 20 格白条轻扫、"
-            "暗橙脉冲扫描与威胁横幅、D.strikes() 与基础无弹跳抛物线估算（仅供参考），音频扩容至 183 条 / 170 字幕。"
-            "3D 全息扫描波着色器 `scan_root` 获原作者 Ahkmenrah（HolographicHUD）于 2026-12-24 直接授权使用。"
+            "五级命中叉（击杀 1.38x 弹收/0.40s 余晖/白橙爆闪/0.18s 冲击环、#E6BE52 菱形弱点、0.06s 爆头白闪）、"
+            "右上安全区四色伤害列（避开主 HUD 与右上任务栏）、测距仪与威胁横幅数字统一显示字体、"
+            "加粗脚底罗盘（2.6/3.4/4.2*s）、3 轮连扫 3D 琥珀橙全息脉冲波与 0.22s 中心冲击弧、"
+            "世界相机精确绑定（debug_camera_pose + Y 轴翻转 + 渲染帧缓存）、D.strikes() 落点扫描圈与抛物线估算，"
+            "音频 183 条 / 170 字幕。"
+            "特别鸣谢 @Ahkmenrah（HolographicHUD，https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0）授权 `scan_root` 3D 扫描着色器并提供技术参考。"
             "需要 MDL3.6 3.6.0-dev.1 和 HD2 Data Hub 0.7.5。"
         )
-        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · 3D全息扫描波 / TD2动态精修 / 183条SHD音频 / MITNC-1.0"
+        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · 3D全息扫描波 / 统一显示字体 / 右上安全伤害列 / 183条SHD音频 / MITNC-1.0"
         changelog_zh = (
             f"# {VERSION} (DIVIhud)\n\n"
-            "- **[P0 闪退热修]** 根治 `2.8.2` 引入（并延续到 `2.8.3`）的进局即闪退致命问题：`HD2Data` 的 `player.unit` 是整数 ID，而非 Stingray `Unit` `userdata`！之前将其直接传入 `Unit.node` / `Unit.world_pose` 和 `Unit.animation_find_variable` / `animation_get_variable` 引发了 `pcall` 无法拦截的引擎 C++ 硬崩。现已全面增加 `type(u) == 'userdata'`、`Unit.alive`、`Unit.has_node` 与 `Unit.has_animation_state_machine` 硬门卫；世界锚点随动安全采用 `ST.position` + `S.aim_fwd` 投影（零崩且随动正常）。\n\n"
+            "发版前最终微调（基于实机已验收的 `2.8.7`）：\n"
+            "- **[P1] 距离预测（测距仪）与威胁横幅数字字体统一**：测距仪统一改用 `Waist.glyph` 显示简洁 `18.2M`（自用版自动呈现 Borda Medium，公开版为 Rajdhani），并动态避让顶部背包白条左端帽；威胁横幅中文/双语模式下保留 `侦测到` 与 `个威胁`，将中间 `%02d` 拆出用 `Waist.glyph` 绘制并三段总宽精确居中。\n"
+            "- **[P1] 伤害计数列移至右上安全区**：`layout='column'` 默认锚点移至屏幕右上偏下（`sw*0.80` / `sh*0.54`，左下原点），既严格远离主 HUD 腰挂面板与威胁横幅，又夹持在最右上角原生任务目标框 / FPS 面板之下（`yt >= 152*s`）。\n"
+            "- **[P2] 正式鸣谢 `@Ahkmenrah`**：感谢 **[@Ahkmenrah](https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0)**（**HolographicHUD**）授权 `content/HolographicHUD/material/scan_root` 3D 全息扫描着色器并提供世界相机投影与 API 兼容技术参考。\n\n"
+            "# 2.8.4 - 2.8.7 (DIVIhud)\n\n"
+            "- **2.8.7**：修复 `M3.project_fn` 左下原点 Y 轴翻转（`M3.sh - sy * py`，根治「天使光环」与俯仰反转）并补 `feet_raw_y`/`head_raw_y` 铁证日志；`M.get_camera()` 切为渲染帧级 `M3.cam_seq` 缓存；上线 3 轮连扫高冲击脉冲波（`3.55s` 间隔、`1.00/0.78/0.56`、`STRENGTH=4.8`、`WIDTH=2.2m`、`0.22s` 中心分段冲击弧、紧凑横幅 `214×31`）；强化击杀/弱点/爆头反馈；脚底罗盘再加粗至 `2.6/3.4/4.2*s`。\n"
+            "- **2.8.6**：重写 `scan3d` 原生 API 探针（兼容 `userdata` / `__call` / `_G`），`scan3d` 零 FFI 实机成功跑通；改造 `M.get_camera()` 走 `World.debug_camera_pose` 世界绑定；新增 `0.55s` 模糊→清晰渐变揭示与 `siege_engine` 封口；`scan_root` 复用琥珀橙打击落点扫描圈。\n"
+            "- **2.8.5**：统一 `M3.project_fn` 参考像素转换与背面剔除、锁定框半透全息底衬、`ENEMY_SEM_ZH` 末段反查、`hitmarker_anchor` 双模式开关、`scan_root` 隐藏模式（`0.01` 敌环 / `-20` 光柱）、战备光柱与测距仪/罗盘。\n"
+            "- **2.8.4 [P0 闪退热修]**：根治将 `HD2Data` 整数 `player.unit` 传入 Stingray `Unit.*` C API 导致的进局即硬崩问题，全面增加 `type(u) == 'userdata'`、`alive`、`has_node`、`has_animation_state_machine` 门卫。\n\n"
             "# 2.8.3 (DIVIhud)\n\n"
             "整合已获授权的 3D 贴地/贴墙全息扫描着色器（`M3.scan3d`）：\n"
             "- 通过纯 Lua 5.1 + Stingray 原生 `ProceduralMesh` / `RenderBuffer` 直接驱动 `content/HolographicHUD/material/scan_root`（零 FFI、零 `bundles.nxa`、零 exe 偏移），默认着色为 TD2 战术琥珀橙 `{232, 108, 42}`（压缩仅增 ~380 KB）；\n"

@@ -1,4 +1,4 @@
-# DIVIhud 2.8.7 (Public Edition)
+# DIVIhud 2.8.8 (Public Edition)
 
 Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, slender end-capped continuous white backpack rail with feathered glass sheen, dynamic stratagem ready pulses, Fig.2-styled tier-colored unsegmented enemy HP bars (red/purple/gold) with a narrow 6-segment weakpoint bar above, refined center-anchored 5-level TD2 hitmarkers with diamond weakspot X, 4-color floating damage column, frosted crimson threat banner & dual-wave amber pulse scan with 4-corner lock brackets + 1px stems, non-bounce throw arc estimate & `D.strikes()` markers, Stingray bone world-anchor follow with 2-4px parallax, and a 6-namespace SHD tactical voice channel.
 
@@ -10,6 +10,12 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 - **HD2 Data Hub `0.7.5`**
 - Pure Lua 5.1 runtime (no LuaJIT / `ffi` / `bit` / `PhysicsWorld.raycast`); EAC-compatible MDL3 addon packaging
 - Enable only one HUD overlay mod at a time
+
+## Highlights (2.8.8)
+
+- **Unified Display Typography & Cleaner Rangefinder**: Rangefinder and threat banner numerals now share the open-licensed **Rajdhani** display typeface; the rangefinder avoids the white backpack rail band for unobstructed readability.
+- **Safer Damage Count Column**: Moved the damage count column to the upper-right safe zone below the native top-right mission/objective bar, clear of both the main HUD stack and native corner UI.
+- **Attribution**: Formal thanks to [**@Ahkmenrah**](https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0) (**HolographicHUD**) for the authorized `scan_root` 3D holographic scan shader and world-camera projection / API compatibility technical reference.
 
 ## Highlights (2.8.7)
 
@@ -82,7 +88,7 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 ## Credits & Attribution
 
 - Original HUD concept and base framework credited to **`@肥仔Aigo_Channel`** (Bilibili).
-- 3D world-space scan shader (`content/HolographicHUD/material/scan_root`) authored by **Ahkmenrah** (**HolographicHUD**, Bilibili) and used with explicit direct authorization granted on 2026-12-24 — see `licenses/HolographicHUD-scan-shader-AUTH.txt`.
+- 3D world-space scan shader (`content/HolographicHUD/material/scan_root`) authored by [**@Ahkmenrah**](https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0) (**HolographicHUD**, Bilibili) and used with explicit direct authorization granted on 2026-12-24; special thanks for the `scan_root` shader authorization and world-camera projection / API compatibility technical reference — see `licenses/HolographicHUD-scan-shader-AUTH.txt`.
 - Stratagem vector icon artwork under `licenses/Pixel-Tactical-HUD.txt`.
 - Baked display typeface: **Rajdhani** under the SIL Open Font License 1.1 (`licenses/OFL.txt`).
 - Nearby POI unit catalog reference aligned with Objective Tracker 0.8.2 (see `POI_LIST.md`).

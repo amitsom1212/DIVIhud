@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.8.7' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.8' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -2391,7 +2391,8 @@ do
     R.dirty = true; R.hud(fc_s)
     local has_rf, has_north, has_eta = false, false, false
     for _, d in ipairs(R.canvas_top.draws) do
-        if d.kind == 'text' and d.name == '39.5 米' then has_rf = true end
+        if d.kind == 'image' and d.name and d.name:find('/img/glyph_051', 1, true) then has_rf = true end
+        if d.kind == 'text' and d.name == '39.5 米' then error('rangefinder must use Waist.glyph, not system text') end
         if d.kind == 'text' and d.name == '北' then has_north = true end
         if d.kind == 'image' and d.name and d.name:sub(-9) == 'glyph_058' then has_eta = true end -- ':' in 00:03
     end
@@ -2697,7 +2698,89 @@ do
     R.reset()
 end
 
--- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.7 TD2 features.
+-- 2.8.8 regression suite:
+--   1) Rangefinder uses Waist.glyph (never system text) and avoids the top backpack rail end-cap
+--   2) Threat banner (bi/zh) splits out %02d via Waist.glyph centered between Chinese prefix/suffix
+--   3) Floating damage column sits in the upper-right safe zone: zero overlap with waist panel & yt >= 140
+do
+    local S = hud.state
+    local P3 = hud.pulse
+
+    -- (1) Rangefinder renders 18.2M via Waist.glyph images (never system text) & clears backpack rail
+    R.reset(); R.begin(1920)
+    C.ui_lang = 'bi'; C.rangefinder = true
+    R.dirty = true
+    R.hud({ now = 40.0, avatar = 501, in_mission = true, ui_open = false, settled = true,
+        valid_hp = true, health = 0.9, rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        position = { x = 0, y = 0, z = 0 },
+        aim_raw = { camera_hit = true, impact = { x = 0, y = 18.2, z = 0 } } })
+    local sys_rf_hit, has_m, has_dot, rf_min_x, rf_max_x = false, false, false, 99999, -1
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'text' and d.name and d.name:find('18.2', 1, true) then sys_rf_hit = true end
+        if d.kind == 'image' and d.name and math.abs(d.y - (R.sh * 0.5 + 14 * R.s)) < 12 then
+            if d.name:find('/img/glyph_077', 1, true) then has_m = true end
+            if d.name:find('/img/glyph_046', 1, true) then has_dot = true end
+            if d.name:find('/img/glyph_', 1, true) then
+                if d.x < rf_min_x then rf_min_x = d.x end
+                if d.x + (d.w or 0) > rf_max_x then rf_max_x = d.x + (d.w or 0) end
+            end
+        end
+    end
+    local g_lay = R.LAY
+    assert(g_lay and g_lay.x and g_lay.total_w, 'waist layout missing after R.hud')
+    assert(has_m and has_dot and not sys_rf_hit, 'rangefinder must render 18.2M with Waist.glyph, not system text')
+    assert(rf_max_x < g_lay.x or rf_min_x < R.sw * 0.5,
+        string.format('rangefinder must clear backpack rail left edge: [%.1f, %.1f] lay.x=%.1f', rf_min_x, rf_max_x, g_lay.x))
+
+    -- (2) Threat banner bi/zh splits %02d via Waist.glyph ('0'=glyph_048, '9'=glyph_057) between prefix/suffix
+    R.reset(); R.begin(1920); P3.reset()
+    C.ui_lang = 'bi'
+    R.dirty = true
+    R.hud({ now = 41.0, avatar = 502, in_mission = true, ui_open = false, settled = true,
+        valid_hp = true, health = 0.9, rounds = 20, capacity = 30, mags = 3, grenades = 2, stims = 4, stratagems = {},
+        pulse_banner_t0 = 40.0, pulse_count = 9 })
+    local pre_x, suf_x, zero_x, nine_x
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'text' then
+            if d.name == '侦测到' then pre_x = d.x end
+            if d.name == '个威胁' then suf_x = d.x end
+        elseif d.kind == 'image' and d.name then
+            if d.name:find('/img/glyph_048', 1, true) then zero_x = d.x end
+            if d.name:find('/img/glyph_057', 1, true) then nine_x = d.x end
+        end
+    end
+    assert(pre_x and zero_x and nine_x and suf_x and pre_x < zero_x and zero_x < nine_x and nine_x < suf_x,
+        string.format('bi/zh threat banner must split 09 into Waist.glyph: pre=%s 0=%s 9=%s suf=%s',
+            tostring(pre_x), tostring(zero_x), tostring(nine_x), tostring(suf_x)))
+
+    -- (3) Floating damage column upper-right safe zone: zero waist overlap & yt >= 140
+    C.damage.layout = 'column'
+    local saved_dmg, saved_now = S.dmg, S.now
+    S.now = 50.0
+    S.dmg = {}
+    for i = 1, 9 do
+        S.dmg[i] = { d = 100 + i * 25, t0 = 50.0 - i * 0.05, pop_t = 50.0 - i * 0.05, tier = (i >= 7 and 4 or 1) }
+    end
+    local bd = R.build_damage
+    if not bd then
+        hud.tick(0.016)
+        bd = R.build_damage
+    end
+    assert(type(bd) == 'function', 'RenderM3.build_damage must be exposed for regression verification')
+    local col_out = bd()
+    assert(col_out and #col_out == 9, 'expected 9 floating damage column rows')
+    local waist_right = g_lay.x + g_lay.total_w
+    for i = 1, #col_out do
+        local e = col_out[i]
+        local yt = R.sh - e.y - e.s
+        assert(e.x >= waist_right + 12, string.format('damage column overlaps waist panel: x=%.1f <= %.1f', e.x, waist_right + 12))
+        assert(yt >= 140, string.format('damage column intrudes on top-right native tracker: yt=%.1f < 140', yt))
+    end
+    S.dmg, S.now = saved_dmg, saved_now
+    R.reset()
+end
+
+-- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.8 TD2 features.
 screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
 C.scale = 0.744
 C.hud_off_x, C.hud_off_y = 0, 0
@@ -2772,10 +2855,10 @@ state = {
         { key = 4, name = '标准突击兵', name_en = 'TROOPER', sx = 500, sy = 455, hp = 180, max = 320, frac = 0.56 },
     },
     damage = {
-        { t = '42', x = 1138, y = 606, c = { 244, 244, 242 }, a = 240, s = 22, glyph = true },
-        { t = '118', x = 1138, y = 632, c = { 115, 175, 173 }, a = 245, s = 22, glyph = true },
-        { t = '340', x = 1138, y = 658, c = { 226, 138, 43 }, a = 250, s = 26, glyph = true },
-        { t = '920', x = 1138, y = 684, c = { 223, 67, 61 }, a = 255, s = 27, glyph = true },
+        { t = '42', x = 1536, y = 583, c = { 244, 244, 242 }, a = 240, s = 22, glyph = true },
+        { t = '118', x = 1536, y = 609, c = { 115, 175, 173 }, a = 245, s = 22, glyph = true },
+        { t = '340', x = 1536, y = 635, c = { 226, 138, 43 }, a = 250, s = 26, glyph = true },
+        { t = '920', x = 1536, y = 661, c = { 223, 67, 61 }, a = 255, s = 27, glyph = true },
     },
     players = {
         { is_local = true, slot = 0, peer = 'me', name = 'ME', health = 129, health_max = 150 },
