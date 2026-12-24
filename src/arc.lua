@@ -1162,10 +1162,10 @@ do
         local s = scale_of(ctx)
         local rad = 2.4
         local ticks = 24
-        local th_base = 1.7 * s
-        local th_major = 2.3 * s
-        local th_north = 2.8 * s
-        local th_shadow_pad = 1.1 * s
+        local th_base = 2.6 * s
+        local th_major = 3.4 * s
+        local th_north = 4.2 * s
+        local th_shadow_pad = 1.4 * s
         local shadow_dy = 0.8
         local amb = TD2_AMBER
         local wht = COMPASS_WHITE
@@ -1200,9 +1200,9 @@ do
                 local col_l = is_n and amb or wht
                 local al = is_n and 248 or 242
                 if lang == 'en' and type(ctx.glyph) == 'function' then
-                    ctx.glyph(d[3], lu, lv - 5 * s, (is_n and 12.5 or 11) * s, col_l, al, 'center', nil, true)
+                    ctx.glyph(d[3], lu, lv - 6.5 * s, (is_n and 15 or 13) * s, col_l, al, 'center', nil, true)
                 elseif type(ctx.label) == 'function' then
-                    ctx.label(d[3], lu, lv - 6 * s, (is_n and 12.5 or 11) * s, col_l, al, 'center')
+                    ctx.label(d[3], lu, lv - 7.5 * s, (is_n and 15 or 13) * s, col_l, al, 'center')
                 end
             end
         end

@@ -1,7 +1,8 @@
--- DIVIhud 2.8.6 (MITNC-1.0 clean-room, pure Lua 5.1, zero FFI).
+-- DIVIhud 2.8.7 (MITNC-1.0 clean-room, pure Lua 5.1, zero FFI).
 -- Dual-wave amber pulse scan (pure 2D MDL3.gui), Fig.2 4-corner enemy lock brackets +
 -- crisp 1px vertical stems + overhead carets (max 8), and 2.6.3 frosted crimson threat banner.
 -- 2.8.6: enemies reveal progressively from a foggy capture state to a crisp TD2 tier-colored lock.
+-- 2.8.7: 3-wave chained scan (decaying gain, 3.55s cadence) + 0.22s segmented crosshair shock arc.
 -- Attached to M3.pulse to keep zero additional top-level locals inside the main Lua 5.1 chunk.
 M3.pulse = {}
 do
@@ -17,9 +18,11 @@ do
     local TIER_GOLD    = { 229, 184, 66 }   -- #E5B842 heavy / boss (tier 4-5)
     local DARK         = { 10, 12, 16 }
     local WHITE        = { 255, 255, 255 }
+    local RING_WHITE   = { 255, 248, 236 }
+    local RING_AMBER   = { 232, 128, 52 }
 
     Pulse.WAVE_DUR = 0.92
-    Pulse.BANNER_IN = 0.25
+    Pulse.BANNER_IN = 0.20
     Pulse.BANNER_HOLD = 4.80
     Pulse.BANNER_OUT = 0.45
     Pulse.COOLDOWN = 15.0
@@ -28,9 +31,17 @@ do
     Pulse.REVEAL_DUR = 0.55
     Pulse.REVEAL_FUZZY = 0.20
     Pulse.REVEAL_CLEANUP = 3.2
+    Pulse.WAVE_COUNT = 3
+    Pulse.WAVE_INTERVAL = 3.55
+    Pulse.WAVE_GAINS = { 1.00, 0.78, 0.56, 0.45, 0.38 }
+    Pulse.RING_FLASH_DUR = 0.22
 
     local st = {
         wave_t0 = nil,
+        wave_idx = 0,
+        waves_total = 0,
+        wave_gain = 1.0,
+        next_wave_t = nil,
         banner_t0 = nil,
         banner_count = 0,
         last_trigger = -999,
@@ -46,6 +57,10 @@ do
 
     function Pulse.reset()
         st.wave_t0 = nil
+        st.wave_idx = 0
+        st.waves_total = 0
+        st.wave_gain = 1.0
+        st.next_wave_t = nil
         st.banner_t0 = nil
         st.banner_count = 0
         st.last_trigger = -999
@@ -163,18 +178,44 @@ do
     local function fire(now, count, silent)
         now = tonumber(now) or 0
         count = max(0, min(99, floor(tonumber(count) or st.ent_n or 0)))
+        local waves = floor(tonumber(CFG.pulse_waves) or Pulse.WAVE_COUNT)
+        if waves ~= waves then waves = Pulse.WAVE_COUNT end
+        waves = max(1, min(5, waves))
         st.last_trigger = now
         st.wave_t0 = now
+        st.waves_total = waves
+        st.wave_idx = 1
+        st.wave_gain = Pulse.WAVE_GAINS[1] or 1.0
+        st.next_wave_t = (waves > 1) and (now + Pulse.WAVE_INTERVAL) or nil
         st.banner_t0 = now
         st.banner_count = count
         st.burst_until = now + Pulse.BURST_DUR
         if M3.scan3d and type(M3.scan3d.start) == 'function' then
-            pcall(M3.scan3d.start, now, st.me_pos)
+            pcall(M3.scan3d.start, now, st.me_pos, nil, st.wave_gain)
         end
         if not silent and Cue and type(Cue.on_pulse_scan) == 'function' then
             pcall(Cue.on_pulse_scan, count, now)
         end
         return true
+    end
+
+    -- 2.8.7 chained follow-up waves: re-fire scan3d with decaying gain, never re-cue audio
+    -- and never re-stamp the banner so only wave 1 of a round owns voice + banner intro.
+    local function advance_waves(now)
+        now = tonumber(now) or 0
+        if st.next_wave_t and now >= st.next_wave_t and st.wave_idx < st.waves_total then
+            st.wave_idx = st.wave_idx + 1
+            st.wave_t0 = now
+            st.wave_gain = Pulse.WAVE_GAINS[st.wave_idx] or 0.56
+            if st.wave_idx < st.waves_total then
+                st.next_wave_t = now + Pulse.WAVE_INTERVAL
+            else
+                st.next_wave_t = nil
+            end
+            if M3.scan3d and type(M3.scan3d.start) == 'function' then
+                pcall(M3.scan3d.start, now, st.me_pos, nil, st.wave_gain)
+            end
+        end
     end
 
     function Pulse.trigger(now, count, silent)
@@ -197,6 +238,7 @@ do
             return 0
         end
         now = tonumber(now) or 0
+        advance_waves(now)
         if type(d0) ~= 'table' or type(d0.entities) ~= 'function' then return 0 end
         local burst = force_burst or (now < st.burst_until)
         local interval = burst and 0.10 or 0.20
@@ -393,30 +435,86 @@ do
         end
     end
 
+    -- 2.8.7 trigger-instant crosshair shock arc: 4-quadrant broken thin arcs (never a full
+    -- circle, so the reticle stays readable). Eases 26*s -> 92*s in 0.22s and fades as 1-k*k.
+    -- Lightweight 2D overlay, drawn even while the 3D world-space scan wave is live.
+    local function draw_ring_flash(now, wave_t0, s, op)
+        if not wave_t0 then return end
+        local age = now - wave_t0
+        if age < 0 or age >= Pulse.RING_FLASH_DUR then return end
+        local k = age / Pulse.RING_FLASH_DUR
+        local e = 1 - (1 - k) * (1 - k)
+        local radius = (26 + 66 * e) * s
+        local fade = 1 - k * k
+        if radius <= 0 or fade <= 0 then return end
+        local cx, cy = M3.sw * 0.5, M3.sh * 0.5
+        local th_hi = (1.3 + 0.5 * (1 - k)) * s
+        local th_lo = (1.3 + 0.35 * (1 - k)) * s
+        local a_hi = floor(min(185, 185 * fade * op))
+        local a_lo = floor(min(165, 150 * fade * op))
+        if a_hi <= 2 then return end
+        local r_lo = radius * 0.86
+        local half_pi = math.pi * 0.5
+        local gap = 0.16      -- clear gap on both sides of every crosshair axis
+        local sub_gap = 0.10  -- split each quadrant into two broken segments
+        local steps = 4
+        for q = 0, 3 do
+            local base = q * half_pi
+            for seg = 1, 2 do
+                local a0, a1
+                if seg == 1 then
+                    a0 = base + gap
+                    a1 = base + half_pi * 0.5 - sub_gap
+                else
+                    a0 = base + half_pi * 0.5 + sub_gap
+                    a1 = base + half_pi - gap
+                end
+                local px, py = cx + math.cos(a0) * radius, cy + math.sin(a0) * radius
+                local qx, qy = cx + math.cos(a0) * r_lo, cy + math.sin(a0) * r_lo
+                for j = 1, steps do
+                    local ang = a0 + (a1 - a0) * (j / steps)
+                    local nx, ny = cx + math.cos(ang) * radius, cy + math.sin(ang) * radius
+                    line(px, py, nx, ny, th_hi, RING_WHITE, a_hi)
+                    px, py = nx, ny
+                    if a_lo > 2 then
+                        local mx, my = cx + math.cos(ang) * r_lo, cy + math.sin(ang) * r_lo
+                        line(qx, qy, mx, my, th_lo, RING_AMBER, a_lo)
+                        qx, qy = mx, my
+                    end
+                end
+            end
+        end
+    end
+
     function Pulse.draw(state, g, project_fn)
         if CFG.pulse_scan == false then return end
         local now = tonumber(state.now) or 0
         local s = g and g.s or M3.s or 1
         local op = max(0, min(1, tonumber(CFG.pulse_alpha) or 1.0))
         if op <= 0.01 then return end
+        if not state.pulse_wave_t0 then advance_waves(now) end
 
         local wave_t0 = state.pulse_wave_t0 or st.wave_t0
         local ban_t0 = state.pulse_banner_t0 or st.banner_t0
         local ban_cnt = state.pulse_count or st.banner_count
         local list = state.pulse_entities or st.entities
 
-        -- 1. Pure 2D dual-wave warm amber/orange radial grid pulse sweep (alpha <= 74 primary / <= 52 secondary).
+        -- 1. Trigger-instant segmented crosshair shock arc (0.22s); survives scan3d_live handoff.
+        draw_ring_flash(now, wave_t0, s, op)
+
+        -- 1b. Pure 2D dual-wave warm amber/orange radial grid pulse sweep (alpha <= 78, scaled by wave_gain).
         -- When the authorized 3D world-space `scan_root` shader wave is active, yield cleanly to avoid double rings.
         local scan3d_live = M3.scan3d and type(M3.scan3d.is_active) == 'function' and M3.scan3d.is_active(now)
         if wave_t0 and not scan3d_live then
             local age = now - wave_t0
             if age >= 0 and age < Pulse.WAVE_DUR then
+                local gain = max(0, min(1, tonumber(st.wave_gain) or 1.0))
                 local k = age / Pulse.WAVE_DUR
                 local ease = 1 - (1 - k) ^ 2
                 local cx, cy = M3.sw * 0.5, M3.sh * 0.5
                 local max_r = min(M3.sw, M3.sh) * 0.60
                 local r = max(28 * s, max_r * (0.12 + 0.88 * ease))
-                local a_wave = floor(min(74, 74 * (1 - abs(k * 2 - 1) ^ 1.25) * op))
+                local a_wave = floor(min(78, 74 * gain * (1 - abs(k * 2 - 1) ^ 1.25) * op))
                 if a_wave > 0 then
                     Materials.paint('td2_pulse_scan', cx - r, cy - r, r * 2, r * 2, PULSE_ORANGE, a_wave)
                     Materials.paint('td2_radial_grid', cx - r * 0.82, cy - r * 0.82, r * 1.64, r * 1.64,
@@ -428,7 +526,7 @@ do
                     local nk = k2 / 0.86
                     local ease2 = 1 - (1 - nk) ^ 2
                     local r2 = max(22 * s, max_r * (0.10 + 0.82 * ease2))
-                    local a2 = floor(min(52, 52 * (1 - abs(nk * 2 - 1) ^ 1.25) * op))
+                    local a2 = floor(min(78, 52 * gain * (1 - abs(nk * 2 - 1) ^ 1.25) * op))
                     if a2 > 0 then
                         Materials.paint('td2_pulse_scan', cx - r2, cy - r2, r2 * 2, r2 * 2, PULSE_AMBER, a2)
                     end
@@ -471,8 +569,8 @@ do
                 local leave = age > (Pulse.BANNER_IN + Pulse.BANNER_HOLD)
                     and max(0, 1 - (age - Pulse.BANNER_IN - Pulse.BANNER_HOLD) / Pulse.BANNER_OUT) or 1
                 local fade = enter * leave
-                local w = 221 * s
-                local h = 34 * s
+                local w = 214 * s
+                local h = 31 * s
                 local x = g.x + (g.total_w - w) * 0.5
                 if x < 8 then x = 8 elseif x + w > M3.sw - 8 then x = M3.sw - w - 8 end
                 local y_top = g.mode and (g.y - 38 * s) or g.y
@@ -487,12 +585,12 @@ do
                 local bop = max(0, min(1, tonumber(CFG.pulse_banner_alpha) or op))
                 local ta = floor(255 * fade * bop)
 
-                -- Subtle outer shadow + 2.6.3 frosted etched glass + translucent crimson tint (alpha <= 122)
+                -- Subtle outer shadow + 2.6.3 frosted etched glass + translucent crimson tint (alpha <= 136)
                 rect(x - 1, y + 1, draw_w + 2, h + 1, DARK, floor(92 * fade * bop))
                 Materials.paint('td2_body', x, y, draw_w, h, WHITE, floor(225 * fade * bop))
-                rect(x, y, draw_w, h, BANNER_TINT, floor(118 * fade * bop))
-                rect(x, y, draw_w, max(1, s), BANNER_TEXT, floor(185 * fade * bop))
-                rect(x, y + h - max(1, s), draw_w, max(1, s), DARK, floor(155 * fade * bop))
+                rect(x, y, draw_w, h, BANNER_TINT, floor(136 * fade * bop))
+                rect(x, y, draw_w, max(1, s), BANNER_TEXT, floor(215 * fade * bop))
+                rect(x, y + h - max(1, s), draw_w, max(1, s), DARK, floor(190 * fade * bop))
                 -- Soft intro sweep using etch_sweep.png
                 if age < 0.45 then
                     local sk = age / 0.45

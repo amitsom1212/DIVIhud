@@ -18,8 +18,11 @@ do
     S3.HOST_UNIT = 'core/units/camera'
     S3.SPEED = 68.0         -- meters / second expansion speed
     S3.REACH = 140.0        -- max world-space radius (meters, ~2.06s sweep)
-    S3.WIDTH = 1.65         -- wavefront ring width (meters)
-    S3.STRENGTH = 3.8       -- shader intensity scalar (daylight readable; scaled by CFG.pulse_3d_strength & pulse_alpha)
+    S3.WIDTH = 2.2          -- wavefront ring width (meters)
+    S3.STRENGTH = 4.8       -- shader intensity scalar (daylight readable; scaled by CFG.pulse_3d_strength & pulse_alpha)
+    S3.WAVE_COUNT = 3       -- multi-round sweep count (staggered scan waves)
+    S3.WAVE_INTERVAL = 3.55 -- seconds between successive sweep waves
+    S3.WAVE_GAINS = { 1.00, 0.78, 0.56 } -- per-round shader intensity gain
     S3.BOX = 6.0            -- camera-centered bounding box half-extent
     S3.COLOUR = { 232, 108, 42 } -- TD2 tactical amber-orange (R, G, B)
     S3.RETRY_SEC = 2.0      -- backoff after creation failure
@@ -152,6 +155,7 @@ do
         logged_skip = false,
         logged_trigger = false,
         wave_t0 = nil,
+        gain = 1.0,
         centre = nil,
         active = false,
         last_radius = -1,
@@ -462,9 +466,13 @@ do
         fill_quad(0, 0, 0, -35)
     end
 
-    function S3.start(now, pos, col)
+    function S3.start(now, pos, col, gain)
         now = tonumber(now) or 0
         st.wave_t0 = now
+        gain = tonumber(gain) or 1.0
+        if gain < 0.2 then gain = 0.2
+        elseif gain > 1.5 then gain = 1.5 end
+        st.gain = gain
         if type(pos) == 'table' then
             local x = tonumber(pos.x or pos[1])
             local y = tonumber(pos.y or pos[2])
@@ -616,7 +624,12 @@ do
         if p_wave and p_wave ~= st.wave_t0 then
             local age_p = now - p_wave
             if age_p >= 0 and (age_p * S3.SPEED) < S3.REACH then
-                S3.start(p_wave, state.me_pos)
+                local wave_gain = state.pulse_wave_gain
+                if wave_gain == nil and M3.pulse and type(M3.pulse.state) == 'function' then
+                    local ok_ps, ps = pcall(M3.pulse.state)
+                    if ok_ps and type(ps) == 'table' then wave_gain = ps.wave_gain end
+                end
+                S3.start(p_wave, state.me_pos, nil, wave_gain)
             end
         end
 
@@ -739,11 +752,11 @@ do
         local base_str = max(0.5, min(8.0, tonumber(CFG.pulse_3d_strength) or S3.STRENGTH))
         local k = max(0, min(1, radius / S3.REACH))
         local env = min(1, k * 6.0) * min(1, (1 - k) * 3.2)
-        local strength = max(0.05, base_str * env * op)
+        local strength = max(0.05, base_str * (tonumber(st.gain) or 1.0) * env * op)
         if not st.logged_trigger and type(log_fn) == 'function' then
             st.logged_trigger = true
-            pcall(log_fn, string.format('scan3d: first trigger centre=(%.1f,%.1f,%.1f) reach=%.1f strength=%.2f',
-                ctr[1], ctr[2], ctr[3], S3.REACH, base_str))
+            pcall(log_fn, string.format('scan3d: first trigger centre=(%.1f,%.1f,%.1f) reach=%.1f strength=%.2f width=%.2f gain=%.2f',
+                ctr[1], ctr[2], ctr[3], S3.REACH, base_str, S3.WIDTH, tonumber(st.gain) or 1.0))
         end
         fill_quad(ctr[1], ctr[2], ctr[3], radius, st.colour or S3.COLOUR, S3.WIDTH, strength, S3.REACH)
 
