@@ -608,6 +608,28 @@ do
                     local label, is_en = Pulse.banner_text(shown_cnt, CFG.ui_lang or 'bi')
                     if is_en then
                         Waist.glyph(label, x + w * 0.5, y + (h - 13 * s) * 0.5, 13 * s, BANNER_TEXT, ta, 'center', w - 14 * s, true)
+                    elseif Waist and type(Waist.glyph) == 'function' then
+                        -- 2.8.8: split zh/bi banner into prefix + Waist.glyph('09') + suffix so the
+                        -- middle digits render in the bundled display face (Borda Medium / Rajdhani OFL).
+                        local pre, suf = '侦测到', '个威胁'
+                        local num_s = string.format('%02d', shown_cnt)
+                        local zh_sz = fit_size(label, 14.5 * s, w - 14 * s, 15 * s)
+                        local num_sz = zh_sz + 0.5 * s
+                        local zh_w = zh_sz * 0.98
+                        local pre_w, suf_w = 3 * zh_w, 3 * zh_w
+                        local gap = 4 * s
+                        local num_w
+                        if type(Waist.glyph_width) == 'function' then
+                            num_w = tonumber(Waist.glyph_width(num_s, num_sz))
+                        end
+                        if not num_w then num_w = num_sz * 0.62 * #num_s end
+                        local total_w = pre_w + gap + num_w + gap + suf_w
+                        local sx = x + (w - total_w) * 0.5
+                        local zh_y = y + (h - zh_sz) * 0.5
+                        local num_y = y + (h - num_sz) * 0.5 + 0.5 * s
+                        text(pre, sx, zh_y, zh_sz, BANNER_TEXT, ta, 'left')
+                        Waist.glyph(num_s, sx + pre_w + gap, num_y, num_sz, BANNER_TEXT, ta, 'left', nil, true)
+                        text(suf, sx + pre_w + gap + num_w + gap, zh_y, zh_sz, BANNER_TEXT, ta, 'left')
                     else
                         text(label, x + w * 0.5, y + (h - 15 * s) * 0.5, fit_size(label, 14.5 * s, w - 14 * s, 15 * s), BANNER_TEXT, ta, 'center')
                     end

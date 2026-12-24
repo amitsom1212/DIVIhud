@@ -2108,7 +2108,7 @@ local function draw_combat(state)
 
     reticle(state)
     hitmarker(state)
-    -- 2.8.5 Slice C: Minimalist crosshair aim-point rangefinder (e.g. 39.5m / 39.5 米)
+    -- 2.8.8: Unified display typeface (Waist.glyph -> Borda / Rajdhani OFL) + backpack-rail clearance
     if CFG.rangefinder ~= false and not state.ui_open then
         local ar = state.aim_raw
         if type(ar) == 'table' and ar.camera_hit == true then
@@ -2122,12 +2122,22 @@ local function draw_combat(state)
                     local d = math.sqrt(dx * dx + dy * dy + dz * dz)
                     if d > 0.5 and d < 500 then
                         local s = M3.s or 1
-                        local rx, ry = M3.sw * 0.5 + 22 * s, M3.sh * 0.5 + 18 * s
-                        if CFG.ui_lang == 'en' then
-                            Waist.glyph(string.format('%.1fm', d), rx, ry, 10.5 * s, { 232, 238, 242 }, 205, 'left', nil, true)
-                        else
-                            text(string.format('%.1f 米', d), rx, ry, 10.5 * s, { 232, 238, 242 }, 205, 'left')
+                        local lbl = string.format('%.1fM', d)
+                        local sz = 10.5 * s
+                        local est_w = (Waist and type(Waist.glyph_width) == 'function') and Waist.glyph_width(lbl, sz) or (sz * 3.4)
+                        local rx = M3.sw * 0.5 + 32 * s
+                        local ry = M3.sh * 0.5 + 14 * s
+                        local align = 'left'
+                        local lay = M3.LAY
+                        if lay and lay.x and lay.y then
+                            local rail_top = lay.y - (lay.top_pad or 26 * s) - 8 * s
+                            local rail_bot = lay.bottom or (lay.y + 80 * s)
+                            if (rx + est_w + 8 * s) > lay.x and ry + sz > rail_top and ry < rail_bot then
+                                rx = M3.sw * 0.5 - 32 * s
+                                align = 'right'
+                            end
                         end
+                        Waist.glyph(lbl, rx, ry, sz, { 232, 238, 242 }, 215, align, nil, true)
                     end
                 end
             end
@@ -2814,7 +2824,7 @@ end
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.8.7', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.8', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -7207,20 +7217,28 @@ local function build_damage()
     local n = 0
 
     if layout == 'column' then
-        local ax = tonumber(S.ret_sx) or tonumber(S.cross_sx) or tonumber(S.cross_x) or ((RenderM3 and RenderM3.sw or 1920) * 0.5)
-        local ay = tonumber(S.ret_sy) or tonumber(S.cross_sy) or tonumber(S.cross_y) or ((RenderM3 and RenderM3.sh or 1080) * 0.5)
         local s = (RenderM3 and RenderM3.s) or 1
         local sw = (RenderM3 and RenderM3.sw) or 1920
         local sh = (RenderM3 and RenderM3.sh) or 1080
         local col_max = math.max(1, math.min(10, tonumber(DC.col_max) or 9))
-        local col_x = math.min(sw - 90 * s, ax + (tonumber(DC.col_x) or 178) * s)
-        -- damage() interprets y from bottom-left (yt = sh - y - size)
-        local base_y = (sh - ay) + (tonumber(DC.col_y) or 18) * s
+        -- 2.8.8: Place floating damage column in the upper-right safe zone, clear of both:
+        --   (a) the mid-right main waist panel & threat banner, and
+        --   (b) the top-right native objective tracker / FPS overlay (top-left yt < 150*s).
+        -- Note: damage() treats `y` as bottom-left origin (yt = sh - y - size).
+        local pitch = base + 5 * s
+        local col_x = math.min(sw - 108 * s, math.floor(sw * 0.80 + 0.5))
+        local lay = RenderM3 and RenderM3.LAY
+        if lay and lay.x and (lay.total_w or lay.rw) then
+            local waist_r = lay.x + (lay.total_w or (lay.ammo_w + lay.rw)) + 20 * s
+            if col_x < waist_r and waist_r < sw - 96 * s then col_x = waist_r end
+        end
+        local base_y = math.floor(sh * 0.54 + 0.5)
         -- Prune expired entries in place
         for i = #S.dmg, 1, -1 do
             if now - S.dmg[i].t0 > life then table.remove(S.dmg, i) end
         end
         local start_i = math.max(1, #S.dmg - col_max + 1)
+        local max_y = sh - 152 * s - big_sz
         for i = #S.dmg, start_i, -1 do
             local f = S.dmg[i]
             local age = now - f.t0
@@ -7234,7 +7252,7 @@ local function build_damage()
             if not o then o = {}; DMG_OUT[n] = o end
             local row = n - 1
             o.x = col_x
-            o.y = base_y + row * (base + 5 * s) + rise * p_age
+            o.y = math.min(max_y, base_y + row * pitch + rise * p_age)
             o.a = math.floor(255 * (1 - p_age * p_age))
             o.s = sz
             o.t = dmg_text(math.floor(f.d + 0.5))
@@ -7414,6 +7432,7 @@ local function draw()
     ST.stratagems = S.stratagems
     ST.incoming   = S.incoming
     ST.damage     = build_damage()
+    RenderM3.build_damage = build_damage
     ST.reinforce  = S.reinforce
     ST.reinforce_unlimited = S.reinforce_unlimited
     ST.stamina  = CFG.show_stamina and S.stamina or nil
