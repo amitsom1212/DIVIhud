@@ -123,6 +123,8 @@ local CFG = {
     jammer_alert = true,
     comms_subtitles = true,
     hitmarker = true,
+    hitmarker_anchor = 'fixed', -- 'fixed' (screen center) | 'reticle' (follow dynamic crosshair)
+    pulse_3d_strength = 3.8,
     warn_badge = true,
     stim_blue_dur = 4.0,
     landmarks = true,
@@ -1914,10 +1916,15 @@ local function hitmarker(state)
     local age = now - hm.t0
     if age < 0 or age >= dur then return end
 
-    -- 2.8.2: Always anchor hitmarker to fixed screen aim center (never chase dynamic muzzle ret_x/ret_y).
-    local ax = tonumber(state.cross_x) or (M3.sw * 0.5 / M3.px)
-    local ay = tonumber(state.cross_y) or (M3.sh * 0.5 / M3.py)
-    local cx, cy = ax * M3.px, ay * M3.py
+    -- 2.8.5: Dual-mode hitmarker anchor: 'fixed' (true screen center, default) | 'reticle' (dynamic crosshair).
+    local cx, cy
+    if (CFG.hitmarker_anchor or 'fixed') == 'reticle' then
+        local ax = tonumber(state.ret_x) or tonumber(state.cross_x) or (M3.sw * 0.5 / M3.px)
+        local ay = tonumber(state.ret_y) or tonumber(state.cross_y) or (M3.sh * 0.5 / M3.py)
+        cx, cy = ax * M3.px, ay * M3.py
+    else
+        cx, cy = M3.sw * 0.5, M3.sh * 0.5
+    end
     local s = M3.s
     local k = age / dur
     local ease = 1 - (1 - k) ^ 3
@@ -2707,6 +2714,24 @@ local ENEMY_SEM_ZH = {
     ['enemy/v1/terminids/warrior_tier_2'] = '武斗虫',
     ['enemy/v1/terminids/warrior_tier_2_guard'] = '阿尔法武斗虫',
 }
+-- 2.8.5: Auto-build tail -> zh_name lookup table (e.g. 'charger_tier2' -> '巨兽级强袭虫')
+-- so events missing full semantic paths never expose raw internal codenames.
+M3.ENEMY_SEM_TAIL_ZH = {}
+for k, v in pairs(ENEMY_SEM_ZH) do
+    local tail = k:match('([^/]+)$')
+    if tail and tail ~= '' and not M3.ENEMY_SEM_TAIL_ZH[tail:lower()] then
+        M3.ENEMY_SEM_TAIL_ZH[tail:lower()] = v
+    end
+end
+function M3.is_internal_code(s)
+    if type(s) ~= 'string' or s == '' then return false end
+    if s:find('[\128-\255]') then return false end
+    local low = s:lower()
+    if low:match('_tier_?%d+') then return true end
+    if low:find('_', 1, true) and low:match('^[a-z0-9_]+$') then return true end
+    if M3.ENEMY_SEM_TAIL_ZH[low] then return true end
+    return false
+end
 -- ==================== main.lua ====================
 --[[ ============================================================
      DivisionHUD · 主逻辑（全境封锁风格）
@@ -2802,9 +2827,12 @@ local OPT = {
         jammer_alert = 'division_hud.jammer_alert',
         comms_subtitles = 'division_hud.comms_subtitles',
         hitmarker = 'division_hud.hitmarker',
+        hitmarker_anchor = 'division_hud.hitmarker_anchor',
         warn_badge = 'division_hud.warn_badge',
         pulse_scan = 'division_hud.pulse_scan',
         pulse_3d = 'division_hud.pulse_3d',
+        pulse_3d_strength = 'division_hud.pulse_3d_strength',
+        pulse_test = 'division_hud.pulse_test',
         pulse_alpha = 'division_hud.pulse_alpha',
         throw_arc = 'division_hud.throw_arc',
         landmarks = 'division_hud.landmarks',
@@ -3062,6 +3090,11 @@ local function register_settings()
     reg('hitmarker', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Crosshair Hitmarker' or '准星命中反馈',
         description=EN_MENU and 'Show white hit ticks, orange armor-break arc, and red kill X.' or '命中白色短叉、破甲/弱点橙弧、击杀红色外弹叉。' })
+    reg('hitmarker_anchor', { type='choice',
+        choices=EN_MENU and {'Fixed Screen Center','Follow Reticle'} or {'固定屏幕中心','跟随动态准星'},
+        default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Hitmarker Anchor' or '击杀/命中叉位置',
+        description=EN_MENU and 'Fixed keeps hitmarkers dead-center (classic TD2 feel); Follow Reticle tracks dynamic weapon aim.' or '固定屏幕中心完全静止（经典 TD2 手感）；跟随动态准星随枪口瞄点移动。' })
     reg('warn_badge', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Warning Badge' or '警告角标',
         description=EN_MENU and 'Show TD2 dark-red warning badge for jammer, cognitive disruptor, denied calls, and critical HP.' or '在干扰塔/认知干扰器/访问被拒/濒危时显示 TD2 暗红白叉警告角标。' })
@@ -3071,6 +3104,12 @@ local function register_settings()
     reg('pulse_3d', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and '3D Holo Scan Wave' or '3D 全息扫描波',
         description=EN_MENU and 'Use the authorized HolographicHUD scan_root 3D world-space shader wave when available (falls back automatically to pure 2D).' or '可用时启用已获授权的 HolographicHUD scan_root 3D 贴地/贴墙扫描波（不可用时自动无缝回退纯 2D）。' })
+    reg('pulse_3d_strength', { type='slider', min=1.0, max=6.0, step=0.2, default=3.8, mod=MOD, mod_id=MID,
+        label=EN_MENU and '3D Scan Wave Intensity' or '3D 扫描波强度',
+        description=EN_MENU and 'Adjust brightness of the world-space 3D scan wave (default 3.8 for bright daylight visibility).' or '调节 3D 贴地/贴墙扫描波亮度（默认 3.8，兼顾白天室外清晰度）。' })
+    reg('pulse_test', { type='choice', choices=EN_MENU and {'Idle','Trigger Now'} or {'待命','立即扫描一次'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Manual Pulse Test' or '手动触发脉冲测试',
+        description=EN_MENU and 'Switch to Trigger Now to fire a pulse scan wave immediately in mission (auto-resets to Idle).' or '切到「立即扫描一次」可在任务内立刻发射一次 3D/2D 脉冲波（自动归位待命）。' })
     reg('pulse_alpha', { type='slider', min=0, max=1, step=0.05, default=1.0, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Pulse Opacity' or '脉冲透明度',
         description=EN_MENU and 'Adjust opacity multiplier for pulse wave, markers, and threat banner (0 = hidden).' or '调节脉冲波、角标和威胁横幅透明度（0=隐藏）。' })
@@ -3402,6 +3441,43 @@ local function register_settings()
         elseif v == 3 or v == 'locked' or v == 'Locked' or v == '静态锁定' then CFG.follow_mode = 'locked' end
         M3.waist_motion = nil
         log('settings: follow_mode=' .. tostring(CFG.follow_mode))
+    end)
+    do
+        local function apply_hm_anchor(v)
+            if v == 2 or v == 'reticle' or v == 'Follow Reticle' or v == '跟随动态准星' then
+                CFG.hitmarker_anchor = 'reticle'
+            else
+                CFG.hitmarker_anchor = 'fixed'
+            end
+        end
+        apply_hm_anchor(getv('hitmarker_anchor', nil))
+        watch('hitmarker_anchor', function(v)
+            apply_hm_anchor(v)
+            log('settings: hitmarker_anchor=' .. tostring(CFG.hitmarker_anchor))
+        end)
+    end
+    do
+        local p3s = tonumber(getv('pulse_3d_strength', nil))
+        if p3s then CFG.pulse_3d_strength = math.max(1.0, math.min(6.0, p3s)) end
+        watch('pulse_3d_strength', function(v)
+            local n = tonumber(v)
+            if n then CFG.pulse_3d_strength = math.max(1.0, math.min(6.0, n)) end
+        end)
+    end
+    watch('pulse_test', function(v)
+        if v == 2 or v == 'Trigger Now' or v == '立即扫描一次' then
+            if M3.pulse and M3.pulse.manual_trigger then
+                local stp = M3.pulse.state and M3.pulse.state()
+                if stp and not stp.me_pos and S.player and S.player.position then
+                    stp.me_pos = { S.player.position.x, S.player.position.y, S.player.position.z }
+                elseif stp and not stp.me_pos and S.aim_cam then
+                    stp.me_pos = { S.aim_cam.x, S.aim_cam.y, S.aim_cam.z }
+                end
+                M3.pulse.manual_trigger(S.now or 0, stp and stp.ent_n or 0, false)
+                log('pulse: manual test triggered', true)
+            end
+            pcall(mom.set, OPT.ids.pulse_test, 1)
+        end
     end)
     watch('ret', function(v)
         if CFG.ret then CFG.ret.enabled = choice_on(v, CFG.ret.enabled ~= false) end
@@ -4721,10 +4797,32 @@ function M.project_pos(cam, sr, x, y, z)
     return nil
 end
 
+-- 2.8.5 (Bug #1 fix): Unified reference-pixel projection aligned with enemy_bar_screen + enemy_card!
+-- Performs depth > 0.5 backface culling, NaN/Inf guard, and scales physical px -> 1920x1080 reference px.
 M3.project_fn = function(x, y, z)
     local cam, sr2 = M.get_camera()
     if not cam then return nil end
-    return M.project_pos(cam, sr2, x, y, z)
+    local sx, sy = M.project_pos(cam, sr2, x, y, z)
+    if not (sx and sy) then return nil end
+    local ac, fwd = S.aim_cam, S.aim_fwd
+    local depth = nil
+    if type(ac) == 'table' and type(fwd) == 'table' then
+        local cx, cy, cz = tonumber(ac.x), tonumber(ac.y), tonumber(ac.z)
+        local fx, fy, fz = tonumber(fwd.x), tonumber(fwd.y), tonumber(fwd.z)
+        if cx and cy and cz and fx and fy and fz then
+            depth = (x - cx) * fx + (y - cy) * fy + (z - cz) * fz
+            if not depth or depth <= 0.5 then return nil end
+        end
+    end
+    if sx ~= sx or sy ~= sy or sx == math.huge or sx == -math.huge
+        or sy == math.huge or sy == -math.huge then
+        return nil
+    end
+    local px = tonumber(M3.px) or 1
+    local py = tonumber(M3.py) or 1
+    if px <= 0 then px = 1 end
+    if py <= 0 then py = 1 end
+    return sx * px, sy * py, depth
 end
 
 project_player = function(p)
@@ -5191,36 +5289,47 @@ local function enemy_key(e)
     return 's' .. tostring(e.semantic_id or e.name or 'x')
 end
 
--- 优先用 BFV/Enemy HP HUD 的 zh_hans 表；en 模式返回英文语义名。
--- 2.8.2: Never return a bare torso/limb/part label as the enemy card name.
+-- 优先用 BFV/Enemy HP HUD 的 zh_hans 表；en 模式返回友好英文名。
+-- 2.8.5: Auto-lookup ENEMY_SEM_ZH tail (e.g. 'charger_tier2' -> '巨兽级强袭虫') and never expose raw codenames/parts.
 local function enemy_name(e)
     local sem = tostring(e.sem or e.semantic_id or '')
+    local tail = sem ~= '' and (sem:match('([^/]+)$') or sem):lower() or ''
+    local dn = e.display_name
+    local nm = e.name
+    local tail_zh = M3.ENEMY_SEM_TAIL_ZH or {}
     if CFG.ui_lang == 'en' then
-        local dn = e.display_name
-        if type(dn) == 'string' and dn ~= '' and not dn:find('[\128-\255]') and not M3.is_part_only_name(dn) then return dn end
-        if type(e.name) == 'string' and e.name ~= '' and not e.name:find('[\128-\255]') and not M3.is_part_only_name(e.name) then
-            return (e.name:gsub('_', ' '))
+        local function clean_en(raw)
+            if type(raw) ~= 'string' or raw == '' or raw:find('[\128-\255]') or M3.is_part_only_name(raw) then return nil end
+            local out = raw:gsub('_base$', ''):gsub('_standard$', ''):gsub('_tier_?%d+$', ''):gsub('_v%d+$', ''):gsub('_%d+$', ''):gsub('_', ' ')
+            out = out:gsub('^%s+', ''):gsub('%s+$', '')
+            if out == '' or M3.is_part_only_name(out) then return nil end
+            return out:upper()
         end
-        if sem ~= '' then
-            local tail = sem:match('([^/]+)$') or sem
-            tail = tail:gsub('_base$', ''):gsub('_standard$', ''):gsub('_v%d+$', ''):gsub('_%d+$', ''):gsub('_', ' ')
-            if tail ~= '' and not M3.is_part_only_name(tail) then return tail:upper() end
-        end
-        return 'HOSTILE'
+        return clean_en(dn) or clean_en(nm) or clean_en(tail) or 'HOSTILE'
     end
     if ENEMY_SEM_ZH and sem ~= '' and ENEMY_SEM_ZH[sem] then return ENEMY_SEM_ZH[sem] end
+    if tail ~= '' and tail_zh[tail] then return tail_zh[tail] end
+    if type(dn) == 'string' and dn ~= '' and tail_zh[dn:lower()] then return tail_zh[dn:lower()] end
+    if type(nm) == 'string' and nm ~= '' and tail_zh[nm:lower()] then return tail_zh[nm:lower()] end
     if ENEMY_STRUCT_SEM and sem ~= '' then
-        local tail = sem:match('([^/]+)$') or sem
-        if ENEMY_STRUCT_SEM[tail] then return ENEMY_STRUCT_SEM[tail] end
+        if tail ~= '' and ENEMY_STRUCT_SEM[tail] then return ENEMY_STRUCT_SEM[tail] end
         if ENEMY_STRUCT_SEM[sem] then return ENEMY_STRUCT_SEM[sem] end
     end
-    local dn = e.display_name
     if type(dn) == 'string' and dn ~= '' and ENEMY_TAG_ZH and ENEMY_TAG_ZH[dn] then return ENEMY_TAG_ZH[dn] end
+    if type(nm) == 'string' and nm ~= '' and ENEMY_TAG_ZH and ENEMY_TAG_ZH[nm] then return ENEMY_TAG_ZH[nm] end
     local ty = string.upper(tostring(e.type or ''))
     if ENEMY_ZH and ENEMY_ZH[ty] then return ENEMY_ZH[ty] end
-    if type(dn) == 'string' and dn ~= '' and dn ~= e.name and not M3.is_part_only_name(dn) then return dn end
-    -- 建筑事件常常只有内部名（bug_spawner_shrieker 这种），别把内部名直接甩给玩家
-    if type(e.name) == 'string' and ENEMY_TAG_ZH and ENEMY_TAG_ZH[e.name] then return ENEMY_TAG_ZH[e.name] end
+    -- Root fallback (e.g. unknown variant 'charger_xyz' -> 'charger' -> '强袭虫')
+    for _, cand in ipairs({ tail, type(nm) == 'string' and nm:lower() or '', type(dn) == 'string' and dn:lower() or '' }) do
+        if cand ~= '' then
+            local rt = enemy_root(cand)
+            if rt ~= '' and tail_zh[rt] then return tail_zh[rt] end
+            if rt ~= '' and tail_zh[rt .. '_base'] then return tail_zh[rt .. '_base'] end
+        end
+    end
+    if type(dn) == 'string' and dn ~= '' and dn ~= nm and not M3.is_part_only_name(dn) and not M3.is_internal_code(dn) then
+        return dn
+    end
     return '敌人'
 end
 
@@ -8309,7 +8418,7 @@ local function tick(dt)
         end
         if S.in_mission and S.landed and not S.ui_open and M3.pulse and M3.pulse.poll then
             local pp = S.player
-            local pos = type(pp) == 'table' and pp.position or nil
+            local pos = (type(pp) == 'table' and pp.position) or S.aim_cam
             M3.guard.run('pulse_poll', M3.pulse.poll, d0, pos, S.now, false)
         end
         if S.in_mission and S.landed and not S.ui_open and CFG.throw_arc ~= false and type(d0.strikes) == 'function' then

@@ -134,8 +134,11 @@ do
         local mpx = type(me_pos) == 'table' and tonumber(me_pos.x) or nil
         local mpy = type(me_pos) == 'table' and tonumber(me_pos.y) or nil
         local mpz = type(me_pos) == 'table' and tonumber(me_pos.z) or nil
-        if mpx and mpy and mpz then
+        local ok_cam = (mpx and mpy and mpz)
+        if ok_cam then
             st.me_pos = { mpx, mpy, mpz }
+        elseif type(st.me_pos) == 'table' then
+            mpx, mpy, mpz = tonumber(st.me_pos[1]), tonumber(st.me_pos[2]), tonumber(st.me_pos[3])
         end
 
         local ok, rows = pcall(d0.entities, {
@@ -198,7 +201,13 @@ do
         local arm = 3.2 * s
         local th = max(1, 1.3 * s)
         local sh_a = floor(ma * 0.52)
-        -- 1. 4-corner micro square bracket (with subtle dark backing)
+        -- 1. Restrained semi-transparent holo backing tile inside 4-corner bracket (alpha 42-62 scaled by fade/op)
+        local bg_a = floor(min(62, max(0, 52 * (ma / 238))))
+        if bg_a > 2 then
+            rect(sx - br, sy - br, br * 2, br * 2, col_t, bg_a)
+            rect(sx - br + 1, sy, max(1, br * 2 - 2), 1, WHITE, floor(bg_a * 0.45))
+        end
+        -- 2. 4-corner micro square bracket (with subtle dark backing)
         local corners = {
             { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 },
         }

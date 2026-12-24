@@ -19,7 +19,7 @@ do
     S3.SPEED = 68.0         -- meters / second expansion speed
     S3.REACH = 140.0        -- max world-space radius (meters, ~2.06s sweep)
     S3.WIDTH = 1.65         -- wavefront ring width (meters)
-    S3.STRENGTH = 2.65      -- shader intensity scalar (scaled by CFG.pulse_alpha)
+    S3.STRENGTH = 3.8       -- shader intensity scalar (daylight readable; scaled by CFG.pulse_3d_strength & pulse_alpha)
     S3.BOX = 6.0            -- camera-centered bounding box half-extent
     S3.COLOUR = { 232, 108, 42 } -- TD2 tactical amber-orange (R, G, B)
     S3.RETRY_SEC = 2.0      -- backoff after creation failure
@@ -40,6 +40,8 @@ do
         failed_world = nil,
         logged_fail = false,
         logged_ok = false,
+        logged_skip = false,
+        logged_trigger = false,
         wave_t0 = nil,
         centre = nil,
         active = false,
@@ -325,6 +327,11 @@ do
         end
 
         if not has_native_api(sr) or not world then
+            if not st.logged_skip and type(log_fn) == 'function' then
+                st.logged_skip = true
+                local reason = not world and 'world nil' or 'ProceduralMesh/RenderBuffer API missing'
+                pcall(log_fn, 'scan3d: unavailable, skipped (' .. reason .. ')')
+            end
             st.active = false
             return false
         end
@@ -355,7 +362,7 @@ do
             end
         end
 
-        -- Lock centre on first active frame if missing
+        -- Lock centre on first active frame if missing (me_pos -> cam_pos fallback)
         if not st.centre and type(state.me_pos) == 'table' then
             local mx = tonumber(state.me_pos.x or state.me_pos[1])
             local my = tonumber(state.me_pos.y or state.me_pos[2])
@@ -368,12 +375,19 @@ do
             hide(sr)
             return false
         end
-        local ctr = st.centre or { cx, cy, cz }
+        if not st.centre then st.centre = { cx, cy, cz } end
+        local ctr = st.centre
 
         -- Gentle fade in/out curve near origin and max reach
+        local base_str = max(0.5, min(8.0, tonumber(CFG.pulse_3d_strength) or S3.STRENGTH))
         local k = max(0, min(1, radius / S3.REACH))
         local env = min(1, k * 6.0) * min(1, (1 - k) * 3.2)
-        local strength = max(0.05, S3.STRENGTH * env * op)
+        local strength = max(0.05, base_str * env * op)
+        if not st.logged_trigger and type(log_fn) == 'function' then
+            st.logged_trigger = true
+            pcall(log_fn, string.format('scan3d: first trigger centre=(%.1f,%.1f,%.1f) reach=%.1f strength=%.2f',
+                ctr[1], ctr[2], ctr[3], S3.REACH, base_str))
+        end
         fill_quad(ctr[1], ctr[2], ctr[3], radius, st.colour or S3.COLOUR, S3.WIDTH, strength, S3.REACH)
 
         local RB, PM, V3 = sr.RenderBuffer, sr.ProceduralMesh, sr.Vector3
