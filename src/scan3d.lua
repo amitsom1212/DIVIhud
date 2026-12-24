@@ -1,4 +1,4 @@
--- DIVIhud 2.8.3 · 3D World-Space Holographic Pulse Scan Wave (`M3.scan3d`).
+-- DIVIhud 2.8.6 · 3D World-Space Holographic Pulse Scan Wave (`M3.scan3d`).
 -- Pure Lua 5.1 using native Stingray ProceduralMesh + RenderBuffer APIs
 -- (zero FFI, zero bundles.nxa, zero exe offsets, zero new top-level locals).
 --
@@ -23,7 +23,8 @@ do
     S3.BOX = 6.0            -- camera-centered bounding box half-extent
     S3.COLOUR = { 232, 108, 42 } -- TD2 tactical amber-orange (R, G, B)
     S3.RETRY_SEC = 2.0      -- backoff after creation failure
-    S3.MAX_FX_QUADS = 16    -- 0-extra-byte hidden modes: up to 8 rings (0.01) + 8 pillars (-20)
+    S3.MAX_FX_QUADS = 20    -- 0-extra-byte hidden modes: up to 8 rings (0.01) + 8 pillars (-20) + 4 strike landing rings (0.01)
+    S3.MAX_STRIKE_RINGS = 4 -- D.strikes() landing scan rings (mode 0.01)
     S3.MODE_RING = 0.01
     S3.MODE_PILLAR = -20
 
@@ -36,11 +37,101 @@ do
     -- Fullscreen/world quad vertices (2 triangles, 6 vertices, 10 floats each)
     local CORNERS = { -1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1 }
 
+    -- Native namespace probing: Stingray / MDL3 may expose namespaces as tables or
+    -- userdata proxies, and constructors as functions or callable tables/userdata.
+    local function is_ns(x)
+        local t = type(x)
+        return t == 'table' or t == 'userdata'
+    end
+
+    local function callable(x)
+        if type(x) == 'function' then return true end
+        if x == nil then return false end
+        local ok, mt = pcall(getmetatable, x)
+        return ok and type(mt) == 'table' and type(mt.__call) == 'function'
+    end
+
+    local function pick_ns(sr, name)
+        if type(sr) == 'table' then
+            local ok, v = pcall(rawget, sr, name)
+            if ok and v ~= nil then return v end
+        end
+        if sr ~= nil then
+            local ok, v = pcall(function() return sr[name] end)
+            if ok and v ~= nil then return v end
+        end
+        if type(_G) == 'table' then
+            local ok, v = pcall(rawget, _G, name)
+            if ok and v ~= nil then return v end
+        end
+        return nil
+    end
+
+    local function member(ns, key)
+        if ns == nil then return nil end
+        local ok, v = pcall(function() return ns[key] end)
+        if ok then return v end
+        return nil
+    end
+
+    local function member_type(ns, key)
+        if ns == nil then return 'nil' end
+        local ok, v = pcall(function() return ns[key] end)
+        if not ok then return 'error' end
+        return type(v)
+    end
+
+    local function api_diag(sr, PM, RB, W, V3)
+        return table.concat({
+            'sr=' .. type(sr),
+            'PM=' .. type(PM),
+            'RB=' .. type(RB),
+            'W=' .. type(W),
+            'PM.create=' .. member_type(PM, 'create'),
+            'PM.set_materials=' .. member_type(PM, 'set_materials'),
+            'PM.set_visibility=' .. member_type(PM, 'set_visibility'),
+            'PM.set_bounding_box=' .. member_type(PM, 'set_bounding_box'),
+            'PM.set_batch_info=' .. member_type(PM, 'set_batch_info'),
+            'PM.add_resource=' .. member_type(PM, 'add_resource'),
+            'RB.format=' .. member_type(RB, 'format'),
+            'RB.create_description=' .. member_type(RB, 'create_description'),
+            'RB.create_buffer=' .. member_type(RB, 'create_buffer'),
+            'RB.update_buffer=' .. member_type(RB, 'update_buffer'),
+            'W.spawn_unit=' .. member_type(W, 'spawn_unit'),
+            'V3=' .. type(V3) .. '/callable=' .. tostring(callable(V3)),
+        }, ' ')
+    end
+
+    local function has_native_api(sr)
+        local PM = pick_ns(sr, 'ProceduralMesh')
+        local RB = pick_ns(sr, 'RenderBuffer')
+        local W = pick_ns(sr, 'World')
+        local V3 = pick_ns(sr, 'Vector3')
+        local diag = api_diag(sr, PM, RB, W, V3)
+        local ok = is_ns(PM) and is_ns(RB) and is_ns(W)
+        if ok then
+            ok = callable(member(PM, 'create'))
+                and callable(member(PM, 'set_materials'))
+                and callable(member(PM, 'set_visibility'))
+                and callable(member(PM, 'set_bounding_box'))
+                and callable(member(PM, 'set_batch_info'))
+                and callable(member(PM, 'add_resource'))
+                and callable(member(RB, 'format'))
+                and callable(member(RB, 'create_description'))
+                and callable(member(RB, 'create_buffer'))
+                and callable(member(RB, 'update_buffer'))
+                and callable(member(W, 'spawn_unit'))
+                and callable(V3)
+        end
+        return ok, PM, RB, W, V3, diag
+    end
+
     local st = {
         v = {},
         fx_v = {},
         fx_quads = {},
         fx_count = 0,
+        strike_fx = 0,
         world = nil,
         host = nil,
         decl = nil,
@@ -51,6 +142,7 @@ do
         fx_ib = nil,
         fx_mesh = nil,
         fx_shown = false,
+        fx_live = false,
         fx_failed = false,
         shown = false,
         failed_at = nil,
@@ -96,21 +188,36 @@ do
     end
 
     local function unit_alive(sr, u)
-        if not u or not sr then return false end
-        local U = sr.Unit
-        if type(U) ~= 'table' or type(U.alive) ~= 'function' then return false end
-        local ok, res = pcall(U.alive, u)
+        if not u then return false end
+        local U = pick_ns(sr, 'Unit')
+        if U == nil then return false end
+        local fn = member(U, 'alive')
+        if not callable(fn) then return false end
+        local ok, res = pcall(fn, u)
         return ok and res == true
     end
 
-    local function hide(sr)
+    local function hide(PM, sr)
         if not st.shown or not st.mesh then return end
-        local PM = sr and sr.ProceduralMesh
-        if PM and type(PM.set_visibility) == 'function' then
-            local ok, res = pcall(PM.set_visibility, st.mesh, PM.MO_VIEWPORT_CONTEXT, false)
+        if PM == nil then PM = pick_ns(sr, 'ProceduralMesh') end
+        local fn = member(PM, 'set_visibility')
+        if callable(fn) then
+            local ok, res = pcall(fn, st.mesh, member(PM, 'MO_VIEWPORT_CONTEXT'), false)
             if ok and res ~= false then st.shown = false end
         else
             st.shown = false
+        end
+    end
+
+    local function hide_fx(PM)
+        st.fx_live = false
+        if not st.fx_shown or not st.fx_mesh then return end
+        local fn = member(PM, 'set_visibility')
+        if callable(fn) then
+            local ok, res = pcall(fn, st.fx_mesh, member(PM, 'MO_VIEWPORT_CONTEXT'), false)
+            if ok and res ~= false then st.fx_shown = false end
+        else
+            st.fx_shown = false
         end
     end
 
@@ -129,6 +236,13 @@ do
     function S3.fx_quads()
         return st.fx_quads, st.fx_count
     end
+
+    function S3.strikes_live()
+        return st.fx_mesh ~= nil and st.fx_shown == true and st.fx_live == true and not st.fx_failed
+            and (tonumber(st.strike_fx) or 0) >= 1
+    end
+
+    S3.has_native_api = has_native_api
 
     local function fill_fx_buffer(quads, count, now)
         local fv = st.fx_v
@@ -163,6 +277,7 @@ do
     function S3.build_fx_quads(state, now)
         local q = st.fx_quads
         local n = 0
+        st.strike_fx = 0
         local op = max(0, min(1, tonumber(CFG.pulse_alpha) or 1.0))
         if op <= 0.01 then st.fx_count = 0; return q, 0 end
         local p_state = M3.pulse and M3.pulse.state and M3.pulse.state()
@@ -196,11 +311,12 @@ do
 
         -- (2) Mode -20: 3D vertical holo pillars (Jammer center, Extraction, Q-marks)
         if CFG.holo_pillars ~= false then
+            local p_cnt = 0
             local function push_pillar(px, py, pz, col, w)
-                if n >= S3.MAX_FX_QUADS then return end
+                if p_cnt >= 8 or n >= S3.MAX_FX_QUADS then return end
                 px, py = tonumber(px), tonumber(py)
                 if not (px and py) then return end
-                n = n + 1
+                n = n + 1; p_cnt = p_cnt + 1
                 local dst = q[n]; if not dst then dst = {}; q[n] = dst end
                 dst.x, dst.y, dst.z = px, py, tonumber(pz) or 0
                 dst.mode = S3.MODE_PILLAR
@@ -235,6 +351,65 @@ do
                 end
             end
         end
+
+        -- (3) Mode 0.01: TD2 amber-orange D.strikes() landing scan rings (up to 4).
+        -- Accepts a flat array, a single strike object, or grouped
+        -- { barrage = ..., bombardment = ..., eagle = ..., orbital = ... } tables.
+        if type(state.strikes) == 'table' then
+            local sk = state.strikes
+            local s_cnt = 0
+            local function push_strike(stk)
+                if s_cnt >= S3.MAX_STRIKE_RINGS or n >= S3.MAX_FX_QUADS then return end
+                if type(stk) ~= 'table' then return end
+                local p = stk.center
+                if type(p) ~= 'table' then p = stk.target end
+                if type(p) ~= 'table' then p = stk.position end
+                if type(p) ~= 'table' then return end
+                local sx = tonumber(p.x or p[1])
+                local sy = tonumber(p.y or p[2])
+                if not (sx and sy) then return end
+                local sz = tonumber(p.z or p[3]) or 0
+                local danger = tonumber(stk.danger) or 0
+                local w = max(2.0, min(5.5, danger * 0.45))
+                n = n + 1; s_cnt = s_cnt + 1
+                local dst = q[n]; if not dst then dst = {}; q[n] = dst end
+                dst.x, dst.y, dst.z = sx, sy, sz
+                dst.mode = S3.MODE_RING
+                dst.col = S3.COLOUR
+                dst.width = w
+                dst.strength = 2.15 * op
+                dst.phase = (now % 600)
+            end
+            local function scan_strikes(node, inherited_kind)
+                if type(node) ~= 'table' then return end
+                -- Single strike object?
+                if node.kind ~= nil or node.type ~= nil or node.center ~= nil
+                    or node.target ~= nil or node.position ~= nil
+                    or node.from ~= nil or node.to ~= nil or node.next ~= nil
+                    or node.in_flight ~= nil or node.envelope ~= nil then
+                    push_strike(node)
+                    return
+                end
+                local arr_len = #node
+                if arr_len > 0 then
+                    for i = 1, arr_len do
+                        if s_cnt >= S3.MAX_STRIKE_RINGS then break end
+                        local item = node[i]
+                        if type(item) == 'table' then
+                            scan_strikes(item, inherited_kind)
+                        end
+                    end
+                    return
+                end
+                -- Grouped dictionary { barrage = ..., eagle = ..., orbital = ... }
+                scan_strikes(node.barrage, 'barrage')
+                scan_strikes(node.bombardment, 'barrage')
+                scan_strikes(node.eagle, 'eagle')
+                scan_strikes(node.orbital, 'orbital')
+            end
+            scan_strikes(sk)
+            st.strike_fx = s_cnt
+        end
         for i = #q, n + 1, -1 do q[i] = nil end
         st.fx_count = n
         return q, n
@@ -242,36 +417,42 @@ do
 
     function S3.drop(world_alive, sr)
         sr = sr or rawget(_G, 'stingray') or rawget(_G, 's3d')
-        local PM = sr and sr.ProceduralMesh
-        local RB = sr and sr.RenderBuffer
-        local W = sr and sr.World
-        if st.fx_mesh and world_alive and PM and type(PM.destroy) == 'function' then
-            pcall(PM.destroy, st.fx_mesh)
+        local PM = pick_ns(sr, 'ProceduralMesh')
+        local RB = pick_ns(sr, 'RenderBuffer')
+        local W = pick_ns(sr, 'World')
+        local pm_destroy = member(PM, 'destroy')
+        local w_destroy = member(W, 'destroy_unit')
+        local rb_destroy_buffer = member(RB, 'destroy_buffer')
+        local rb_destroy_description = member(RB, 'destroy_description')
+        if st.fx_mesh and world_alive and callable(pm_destroy) then
+            pcall(pm_destroy, st.fx_mesh)
         end
-        if st.mesh and world_alive and PM and type(PM.destroy) == 'function' then
-            pcall(PM.destroy, st.mesh)
+        if st.mesh and world_alive and callable(pm_destroy) then
+            pcall(pm_destroy, st.mesh)
         end
-        if st.host and world_alive and st.world and W and type(W.destroy_unit) == 'function' and unit_alive(sr, st.host) then
-            pcall(W.destroy_unit, st.world, st.host)
+        if st.host and world_alive and st.world and callable(w_destroy) and unit_alive(sr, st.host) then
+            pcall(w_destroy, st.world, st.host)
         end
-        if st.fx_ib and RB and type(RB.destroy_buffer) == 'function' then
-            pcall(RB.destroy_buffer, st.fx_ib)
+        if st.fx_ib and callable(rb_destroy_buffer) then
+            pcall(rb_destroy_buffer, st.fx_ib)
         end
-        if st.fx_vb and RB and type(RB.destroy_buffer) == 'function' then
-            pcall(RB.destroy_buffer, st.fx_vb)
+        if st.fx_vb and callable(rb_destroy_buffer) then
+            pcall(rb_destroy_buffer, st.fx_vb)
         end
-        if st.ib and RB and type(RB.destroy_buffer) == 'function' then
-            pcall(RB.destroy_buffer, st.ib)
+        if st.ib and callable(rb_destroy_buffer) then
+            pcall(rb_destroy_buffer, st.ib)
         end
-        if st.vb and RB and type(RB.destroy_buffer) == 'function' then
-            pcall(RB.destroy_buffer, st.vb)
+        if st.vb and callable(rb_destroy_buffer) then
+            pcall(rb_destroy_buffer, st.vb)
         end
-        if st.decl and RB and type(RB.destroy_description) == 'function' then
-            pcall(RB.destroy_description, st.decl)
+        if st.decl and callable(rb_destroy_description) then
+            pcall(rb_destroy_description, st.decl)
         end
         st.world, st.host, st.decl, st.vb, st.ib, st.mesh = nil, nil, nil, nil, nil, nil
         st.fx_vb, st.fx_ib, st.fx_mesh, st.fx_shown, st.fx_failed = nil, nil, nil, false, false
+        st.fx_live = false
         st.shown, st.active, st.last_radius = false, false, -1
+        st.strike_fx = 0
     end
 
     function S3.stop()
@@ -304,27 +485,7 @@ do
         return age >= 0 and (age * S3.SPEED) < S3.REACH
     end
 
-    local function has_native_api(sr)
-        if type(sr) ~= 'table' then return false end
-        local PM, RB, W, V3 = sr.ProceduralMesh, sr.RenderBuffer, sr.World, sr.Vector3
-        if type(PM) ~= 'table' or type(RB) ~= 'table' or type(W) ~= 'table' then return false end
-        if type(PM.create) ~= 'function' or type(PM.set_materials) ~= 'function'
-            or type(PM.set_visibility) ~= 'function' or type(PM.set_bounding_box) ~= 'function'
-            or type(PM.set_batch_info) ~= 'function' or type(PM.add_resource) ~= 'function' then
-            return false
-        end
-        if type(RB.format) ~= 'function' or type(RB.create_description) ~= 'function'
-            or type(RB.create_buffer) ~= 'function' or type(RB.update_buffer) ~= 'function' then
-            return false
-        end
-        if type(W.spawn_unit) ~= 'function' or type(V3) ~= 'function' then
-            return false
-        end
-        return true
-    end
-
-    local function create(sr, world)
-        local PM, RB, W, V3 = sr.ProceduralMesh, sr.RenderBuffer, sr.World, sr.Vector3
+    local function create(sr, world, PM, RB, W, V3)
         fill_quad(0, 0, 0, -35)
         st.world = world
 
@@ -411,23 +572,23 @@ do
         return true
     end
 
-    local function read_cam_xyz(sr, cam_pos, world)
+    local function read_cam_xyz(sr, cam_pos, world, W, V3)
         if type(cam_pos) == 'table' then
             local x = tonumber(cam_pos.x or cam_pos[1])
             local y = tonumber(cam_pos.y or cam_pos[2])
             local z = tonumber(cam_pos.z or cam_pos[3])
             if x and y and z then return x, y, z end
         end
-        if sr and type(sr.World) == 'table' and type(sr.World.units_by_resource) == 'function'
-            and type(sr.Unit) == 'table' and type(sr.Unit.world_position) == 'function' and world then
-            local oku, units = pcall(sr.World.units_by_resource, world, S3.HOST_UNIT)
+        local Unit = pick_ns(sr, 'Unit')
+        if W ~= nil and is_ns(W) and callable(member(W, 'units_by_resource'))
+            and Unit ~= nil and is_ns(Unit) and callable(member(Unit, 'world_position')) and world then
+            local oku, units = pcall(function() return W.units_by_resource(world, S3.HOST_UNIT) end)
             if oku and type(units) == 'table' then
                 for _, cu in pairs(units) do
-                    local okp, p = pcall(sr.Unit.world_position, cu, 1)
+                    local okp, p = pcall(function() return Unit.world_position(cu, 1) end)
                     if okp and p then
-                        local M4 = sr.Vector3
-                        if M4 and type(M4.to_elements) == 'function' then
-                            local oke, ex, ey, ez = pcall(M4.to_elements, p)
+                        if V3 ~= nil and callable(member(V3, 'to_elements')) then
+                            local oke, ex, ey, ez = pcall(function() return V3.to_elements(p) end)
                             if oke and tonumber(ex) then return ex, ey, ez end
                         end
                         if type(p) == 'table' and tonumber(p.x or p[1]) then
@@ -448,6 +609,7 @@ do
         local sr = sr_override or state.sr or rawget(_G, 'stingray') or rawget(_G, 's3d')
         local world = state.world
         local log_fn = M3.scan3d_log
+        local api_ok, PM, RB, W, V3, diag = has_native_api(sr)
 
         -- Mirror Pulse wave trigger seamlessly if Pulse fired externally (e.g. manual_trigger)
         local p_wave = state.pulse_wave_t0 or (M3.pulse and M3.pulse.state and M3.pulse.state().wave_t0)
@@ -460,14 +622,42 @@ do
 
         if CFG.pulse_scan == false or CFG.pulse_3d == false or not state.in_mission or state.ui_open then
             st.active = false
-            hide(sr)
+            st.strike_fx = 0
+            hide(PM, sr)
+            hide_fx(PM)
             return false
         end
 
         local op = max(0, min(1, tonumber(CFG.pulse_alpha) or 1.0))
         if op <= 0.01 then
             st.active = false
-            hide(sr)
+            st.strike_fx = 0
+            hide(PM, sr)
+            hide_fx(PM)
+            return false
+        end
+
+        -- One-shot forced diagnostics whenever the native API probe fails (or world is missing),
+        -- regardless of whether a scan wave is currently expanding.
+        if not api_ok or not world then
+            if not st.logged_skip and type(log_fn) == 'function' then
+                st.logged_skip = true
+                local reason
+                if api_ok then
+                    reason = 'world nil'
+                else
+                    reason = (not world and 'world nil; ' or '') .. (diag or 'API unavailable')
+                end
+                pcall(log_fn, 'scan3d: unavailable, skipped (' .. reason .. ')')
+            end
+            st.active = false
+            st.strike_fx = 0
+            if st.shown or st.last_radius > 0 then
+                fill_quad(0, 0, 0, -35)
+                st.last_radius = -1
+            end
+            hide(PM, sr)
+            hide_fx(PM)
             return false
         end
 
@@ -487,29 +677,19 @@ do
             st.active = false
             if st.shown or st.last_radius > 0 then
                 fill_quad(0, 0, 0, -35)
-                if st.vb and sr and sr.RenderBuffer then
-                    pcall(sr.RenderBuffer.update_buffer, st.vb, sr.RenderBuffer.RB_FLOAT_COMPONENT, st.v)
+                if st.vb and api_ok and RB then
+                    local upd = member(RB, 'update_buffer')
+                    if callable(upd) then
+                        pcall(upd, st.vb, member(RB, 'RB_FLOAT_COMPONENT'), st.v)
+                    end
                 end
                 st.last_radius = -1
-                hide(sr)
+                hide(PM, sr)
             end
-            if fx_n == 0 or not st.fx_mesh or st.fx_failed or not has_native_api(sr) or not world then
-                if st.fx_shown and st.fx_mesh and sr and sr.ProceduralMesh then
-                    pcall(sr.ProceduralMesh.set_visibility, st.fx_mesh, sr.ProceduralMesh.MO_VIEWPORT_CONTEXT, false)
-                    st.fx_shown = false
-                end
+            if fx_n == 0 or not st.fx_mesh or st.fx_failed or not api_ok or not world then
+                hide_fx(PM)
                 return false
             end
-        end
-
-        if not has_native_api(sr) or not world then
-            if not st.logged_skip and type(log_fn) == 'function' then
-                st.logged_skip = true
-                local reason = not world and 'world nil' or 'ProceduralMesh/RenderBuffer API missing'
-                pcall(log_fn, 'scan3d: unavailable, skipped (' .. reason .. ')')
-            end
-            st.active = false
-            return false
         end
 
         if st.mesh and st.world ~= world then
@@ -521,7 +701,7 @@ do
                 st.active = false
                 return false
             end
-            local okc, err = pcall(create, sr, world)
+            local okc, err = pcall(create, sr, world, PM, RB, W, V3)
             if not okc then
                 st.failed_at, st.failed_world, st.active = now, world, false
                 S3.drop(true, sr)
@@ -545,10 +725,11 @@ do
             local mz = tonumber(state.me_pos.z or state.me_pos[3])
             if mx and my and mz then st.centre = { mx, my, mz } end
         end
-        local cx, cy, cz = read_cam_xyz(sr, state.cam_pos, world)
+        local cx, cy, cz = read_cam_xyz(sr, state.cam_pos, world, W, V3)
         if not cx then
             st.active = false
-            hide(sr)
+            hide(PM, sr)
+            hide_fx(PM)
             return false
         end
         if not st.centre then st.centre = { cx, cy, cz } end
@@ -566,17 +747,19 @@ do
         end
         fill_quad(ctr[1], ctr[2], ctr[3], radius, st.colour or S3.COLOUR, S3.WIDTH, strength, S3.REACH)
 
-        local RB, PM, V3 = sr.RenderBuffer, sr.ProceduralMesh, sr.Vector3
         local b = S3.BOX
         local did_any = false
 
         if radius > 0 then
-            local okv, resv = pcall(RB.update_buffer, st.vb, RB.RB_FLOAT_COMPONENT, st.v)
+            local upd = member(RB, 'update_buffer')
+            local set_bb = member(PM, 'set_bounding_box')
+            local set_vis = member(PM, 'set_visibility')
+            local okv, resv = pcall(upd, st.vb, member(RB, 'RB_FLOAT_COMPONENT'), st.v)
             if okv and resv ~= false then
-                local okb, resb = pcall(PM.set_bounding_box, st.mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
+                local okb, resb = pcall(set_bb, st.mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
                 if okb and resb ~= false then
                     if not st.shown then
-                        local oks, ress = pcall(PM.set_visibility, st.mesh, PM.MO_VIEWPORT_CONTEXT, true)
+                        local oks, ress = pcall(set_vis, st.mesh, member(PM, 'MO_VIEWPORT_CONTEXT'), true)
                         if oks and ress ~= false then st.shown = true end
                     end
                     st.active = st.shown
@@ -586,23 +769,33 @@ do
             end
         end
 
-        -- Update 0-extra-byte secondary FX mesh (mode 0.01 ground rings + mode -20 vertical pillars)
+        -- Update 0-extra-byte secondary FX mesh (mode 0.01 ground rings + mode -20 vertical pillars
+        -- + mode 0.01 TD2 amber-orange strike landing rings)
         if st.fx_mesh and not st.fx_failed then
             if fx_n > 0 then
                 fill_fx_buffer(fx_q, fx_n, now)
-                local okfv = pcall(RB.update_buffer, st.fx_vb, RB.RB_FLOAT_COMPONENT, st.fx_v)
-                local okfb = okfv and pcall(PM.set_bounding_box, st.fx_mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
-                if okfb then
+                local upd = member(RB, 'update_buffer')
+                local set_bb = member(PM, 'set_bounding_box')
+                local set_vis = member(PM, 'set_visibility')
+                local okfv, resfv = pcall(upd, st.fx_vb, member(RB, 'RB_FLOAT_COMPONENT'), st.fx_v)
+                local okfb, resfb = okfv and resfv ~= false
+                    and pcall(set_bb, st.fx_mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
+                if okfb and resfb ~= false then
                     if not st.fx_shown then
-                        local okfs = pcall(PM.set_visibility, st.fx_mesh, PM.MO_VIEWPORT_CONTEXT, true)
-                        if okfs then st.fx_shown = true end
+                        local okfs, resfs = pcall(set_vis, st.fx_mesh, member(PM, 'MO_VIEWPORT_CONTEXT'), true)
+                        if okfs and resfs ~= false then st.fx_shown = true end
                     end
+                    st.fx_live = st.fx_shown
                     did_any = did_any or st.fx_shown
+                else
+                    st.fx_live = false
                 end
             elseif st.fx_shown then
-                pcall(PM.set_visibility, st.fx_mesh, PM.MO_VIEWPORT_CONTEXT, false)
-                st.fx_shown = false
+                hide_fx(PM)
+                st.fx_live = false
             end
+        else
+            st.fx_live = false
         end
         return did_any
     end

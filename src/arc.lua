@@ -1105,8 +1105,12 @@ do
         stroke_seg(ctx, obstacles, u, v - tick, u, v + tick, th, COLOR_ORANGE, 200)
     end
 
-    -- 2.8.5 Slice B: Restrained TD2 frosted amber/cool-white vertical holo pillar
-    -- with upper & lower dual caution rings + concise countdown label (e.g. 00:03).
+    -- 2.8.6 Item #6: Restrained TD2 amber-orange (#E86C2A) vertical holo pillar
+    -- with concise countdown label (e.g. 00:03); 2D caution rings are drawn only
+    -- when ctx.scan3d_strikes_live is not true (3D scan ring then owns the footprint).
+    local TD2_AMBER = { 232, 108, 42 }
+    local COMPASS_WHITE = { 248, 250, 252 }
+    local COMPASS_SHADOW = { 10, 12, 16 }
     local function draw_strat_pillar(ctx, obstacles, s, px, py, pz, r_m, eta_s)
         if not (px and py) then return end
         pz = pz or 0
@@ -1114,26 +1118,29 @@ do
         local u0, v0 = project_ctx(ctx, px, py, pz + 0.08)
         local u1, v1 = project_ctx(ctx, px, py, pz + 4.8)
         local th = max(1, 1.15 * s)
-        -- Thin vertical cool-white/amber core pillar
+        local amber = TD2_AMBER
+        -- Thin vertical amber/cool-white core pillar
         if u0 and u1 then
-            stroke_seg(ctx, obstacles, u0, v0, u1, v1, th + 1.0 * s, COLOR_ORANGE, 70)
-            stroke_seg(ctx, obstacles, u0, v0, u1, v1, max(1, 0.85 * s), { 248, 240, 224 }, 175)
+            stroke_seg(ctx, obstacles, u0, v0, u1, v1, th + 1.0 * s, amber, 70)
+            stroke_seg(ctx, obstacles, u0, v0, u1, v1, max(1, 0.85 * s), amber, 175)
         end
-        -- Lower & upper dual dashed caution rings
-        local segs = 16
-        local function world_ring(zz, rr, col_r, a_r)
-            local pu, pv
-            for i = 0, segs do
-                local ang = (i / segs) * 2 * math.pi
-                local nu, nv = project_ctx(ctx, px + math.cos(ang) * rr, py + math.sin(ang) * rr, zz)
-                if pu and nu and (i % 2 == 1) then
-                    stroke_seg(ctx, obstacles, pu, pv, nu, nv, th, col_r, a_r)
+        -- Lower & upper dual dashed caution rings (skipped when 3D scan landing ring is live)
+        if ctx.scan3d_strikes_live ~= true then
+            local segs = 16
+            local function world_ring(zz, rr, col_r, a_r)
+                local pu, pv
+                for i = 0, segs do
+                    local ang = (i / segs) * 2 * math.pi
+                    local nu, nv = project_ctx(ctx, px + math.cos(ang) * rr, py + math.sin(ang) * rr, zz)
+                    if pu and nu and (i % 2 == 1) then
+                        stroke_seg(ctx, obstacles, pu, pv, nu, nv, th, col_r, a_r)
+                    end
+                    pu, pv = nu, nv
                 end
-                pu, pv = nu, nv
             end
+            world_ring(pz + 0.08, rad, amber, 200)
+            world_ring(pz + 1.35, rad * 0.72, COMPASS_WHITE, 155)
         end
-        world_ring(pz + 0.08, rad, COLOR_ORANGE, 200)
-        world_ring(pz + 1.35, rad * 0.72, { 248, 235, 220 }, 155)
         -- Compact countdown tag (00:03)
         if eta_s and eta_s > 0 and eta_s < 600 and u1 then
             local lbl = string.format('%02d:%02d', floor(eta_s / 60), floor(eta_s % 60 + 0.5))
@@ -1145,7 +1152,8 @@ do
         end
     end
 
-    -- 2.8.5 Slice D: Restrained TD2 ground compass tick ring around player feet (z + 0.05).
+    -- 2.8.6 Item #3: Bright, thick TD2 ground compass tick ring around player feet
+    -- (z + 0.05) with dark under-shadow for legibility over sand/purple/grass.
     function Arc.draw_compass(ctx, pos, obstacles, lang)
         if type(ctx) ~= 'table' or type(pos) ~= 'table' then return 0 end
         local px, py, pz = xyz(pos)
@@ -1154,9 +1162,14 @@ do
         local s = scale_of(ctx)
         local rad = 2.4
         local ticks = 24
-        local th = max(1, 1.0 * s)
-        local amb = COLOR_ORANGE
-        local wht = { 232, 238, 242 }
+        local th_base = 1.7 * s
+        local th_major = 2.3 * s
+        local th_north = 2.8 * s
+        local th_shadow_pad = 1.1 * s
+        local shadow_dy = 0.8
+        local amb = TD2_AMBER
+        local wht = COMPASS_WHITE
+        local shd = COMPASS_SHADOW
         local drawn = 0
         for i = 0, ticks - 1 do
             local ang = (i / ticks) * 2 * math.pi
@@ -1167,8 +1180,12 @@ do
             local u1, v1 = project_ctx(ctx, px + ca * r_in, py + sa * r_in, pz)
             local u2, v2 = project_ctx(ctx, px + ca * rad, py + sa * rad, pz)
             if u1 and u2 then
-                stroke_seg(ctx, obstacles, u1, v1, u2, v2, is_n and (th * 1.45) or th,
-                    is_n and amb or wht, is_n and 215 or (cardinal and 165 or 95))
+                local th = is_n and th_north or (cardinal and th_major or th_base)
+                local col = is_n and amb or wht
+                local al = is_n and 248 or (cardinal and 232 or 168)
+                stroke_seg(ctx, obstacles, u1, v1 + shadow_dy, u2, v2 + shadow_dy,
+                    th + th_shadow_pad, shd, 135)
+                stroke_seg(ctx, obstacles, u1, v1, u2, v2, th, col, al)
                 drawn = drawn + 1
             end
         end
@@ -1181,11 +1198,11 @@ do
             if lu and lv then
                 local is_n = (i == 1)
                 local col_l = is_n and amb or wht
-                local al = is_n and 225 or 165
+                local al = is_n and 248 or 242
                 if lang == 'en' and type(ctx.glyph) == 'function' then
-                    ctx.glyph(d[3], lu, lv - 5 * s, (is_n and 11 or 9.5) * s, col_l, al, 'center', nil, true)
+                    ctx.glyph(d[3], lu, lv - 5 * s, (is_n and 12.5 or 11) * s, col_l, al, 'center', nil, true)
                 elseif type(ctx.label) == 'function' then
-                    ctx.label(d[3], lu, lv - 6 * s, (is_n and 11.5 or 10) * s, col_l, al, 'center')
+                    ctx.label(d[3], lu, lv - 6 * s, (is_n and 12.5 or 11) * s, col_l, al, 'center')
                 end
             end
         end

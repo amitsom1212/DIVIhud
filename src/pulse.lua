@@ -1,6 +1,7 @@
--- DIVIhud 2.8.2 (MITNC-1.0 clean-room, pure Lua 5.1, zero FFI).
+-- DIVIhud 2.8.6 (MITNC-1.0 clean-room, pure Lua 5.1, zero FFI).
 -- Dual-wave amber pulse scan (pure 2D MDL3.gui), Fig.2 4-corner enemy lock brackets +
 -- crisp 1px vertical stems + overhead carets (max 8), and 2.6.3 frosted crimson threat banner.
+-- 2.8.6: enemies reveal progressively from a foggy capture state to a crisp TD2 tier-colored lock.
 -- Attached to M3.pulse to keep zero additional top-level locals inside the main Lua 5.1 chunk.
 M3.pulse = {}
 do
@@ -24,6 +25,9 @@ do
     Pulse.COOLDOWN = 15.0
     Pulse.BURST_DUR = 3.0
     Pulse.MAX_MARKERS = 8
+    Pulse.REVEAL_DUR = 0.55
+    Pulse.REVEAL_FUZZY = 0.20
+    Pulse.REVEAL_CLEANUP = 3.2
 
     local st = {
         wave_t0 = nil,
@@ -37,6 +41,7 @@ do
         marks = nil,
         last_poll = -999,
         me_pos = nil,
+        reveal_map = {},
     }
 
     function Pulse.reset()
@@ -50,6 +55,7 @@ do
         st.marks = nil
         st.last_poll = -999
         st.me_pos = nil
+        st.reveal_map = {}
         for i = #st.entities, 1, -1 do st.entities[i] = nil end
         if M3.scan3d and type(M3.scan3d.stop) == 'function' then
             pcall(M3.scan3d.stop)
@@ -58,6 +64,82 @@ do
 
     function Pulse.state()
         return st
+    end
+
+    -- 2.8.6 reveal tracking: one first_seen timestamp per enemy key, auto-pruned after 3.2s.
+    local function entity_key(e, fx, fy)
+        if type(e) ~= 'table' then
+            return string.format('%.1f,%.1f', tonumber(fx) or 0, tonumber(fy) or 0)
+        end
+        local k = e.entity
+        if k == nil or k == '' then k = e.id end
+        if k ~= nil and k ~= '' then return tostring(k) end
+        local x = tonumber(e.x)
+        local y = tonumber(e.y)
+        if x == nil then x = tonumber(fx) end
+        if y == nil then y = tonumber(fy) end
+        return string.format('%.1f,%.1f', x or 0, y or 0)
+    end
+
+    local function prune_reveal(now)
+        local map = st.reveal_map
+        if type(map) ~= 'table' then return end
+        local cutoff = now - Pulse.REVEAL_CLEANUP
+        for k, t in pairs(map) do
+            if type(t) ~= 'number' or t < cutoff then map[k] = nil end
+        end
+    end
+
+    -- Explicit e.reveal_age is honored for deterministic previews/unit tests; otherwise
+    -- the module records first sight and derives age = max(0, now - first_seen).
+    local function reveal_age(e, now)
+        local explicit = tonumber(e.reveal_age)
+        if explicit ~= nil and explicit == explicit then
+            if explicit < 0 then explicit = 0 end
+            return explicit
+        end
+        local key = entity_key(e)
+        local map = st.reveal_map
+        local seen = map[key]
+        if seen == nil or seen > now then
+            seen = now
+            map[key] = seen
+        end
+        local age = now - seen
+        if age < 0 then age = 0 end
+        return age
+    end
+
+    local function fallback_enemy_name()
+        if CFG and CFG.ui_lang == 'en' then return 'HOSTILE' end
+        return '敌人'
+    end
+
+    -- 2.8.6: never pass a raw internal enemy codename through to the HUD layer.
+    local function clean_enemy_name(e)
+        if type(M3.enemy_name) == 'function' then
+            local ok, nm = pcall(M3.enemy_name, e)
+            if ok and type(nm) == 'string' and nm ~= '' then
+                local bad = (type(M3.is_internal_code) == 'function' and M3.is_internal_code(nm))
+                    or (type(M3.is_part_only_name) == 'function' and M3.is_part_only_name(nm))
+                if not bad then return nm end
+            end
+        end
+        return fallback_enemy_name()
+    end
+
+    local function friendly_enemy_name(e)
+        local cands = { e.name, e.display_name }
+        for i = 1, 2 do
+            local nm = cands[i]
+            if type(nm) == 'string' and nm ~= '' and nm ~= '敌人' and nm ~= 'HOSTILE' and #nm <= 24 then
+                local bad = (type(M3.is_internal_code) == 'function' and M3.is_internal_code(nm))
+                    or (type(M3.is_part_only_name) == 'function' and M3.is_part_only_name(nm))
+                    or (not nm:find('[\128-\255]') and nm:find('%l') ~= nil)
+                if not bad then return nm end
+            end
+        end
+        return nil
     end
 
     function Pulse.enemy_tier(e)
@@ -160,8 +242,13 @@ do
                     local ez = tonumber(r.position.z) or 0
                     local mh = tonumber(r.max_health) or tonumber(r.health_max) or 0
                     dst.x, dst.y, dst.z = ex, ey, ez
+                    dst.entity = r.entity
+                    dst.id = r.id
                     dst.kind = r.kind
-                    dst.name = r.name
+                    dst.raw_name = r.name
+                    dst.semantic_id = r.semantic_id
+                    dst.display_name = r.display_name
+                    dst.name = clean_enemy_name(r)
                     dst.max_health = mh
                     dst.tier = (mh >= 2500 and 5) or (mh >= 1000 and 4) or (mh >= 600 and 3) or 1
                     if mpx and mpy and mpz then
@@ -171,11 +258,16 @@ do
                         dst.dist = nil
                     end
                     dst.t = now
+                    local rkey = entity_key(dst)
+                    if st.reveal_map[rkey] == nil or st.reveal_map[rkey] > now then
+                        st.reveal_map[rkey] = now
+                    end
                 end
             end
         end
         for i = #st.entities, n + 1, -1 do st.entities[i] = nil end
         st.ent_n = n
+        prune_reveal(now)
 
         if type(d0.marks) == 'function' then
             local okm, mk = pcall(d0.marks)
@@ -196,17 +288,43 @@ do
         return string.format('侦测到 %02d 个威胁', c), false
     end
 
-    local function draw_lock_bracket(sx, sy, s, tier, col_t, ma, dist_m)
-        local br = 6.5 * s
+    local function draw_lock_bracket(sx, sy, s, tier, col_t, ma, dist_m, reveal, idx, friendly)
+        local REVEAL_DUR = Pulse.REVEAL_DUR
+        local REVEAL_FUZZY = Pulse.REVEAL_FUZZY
+        local age = tonumber(reveal) or REVEAL_DUR
+        if age < 0 then age = 0 end
+        local p = min(1, age / REVEAL_DUR)
+        local cap = min(1, age / REVEAL_FUZZY)
+        local lock = min(1, max(0, (age - REVEAL_FUZZY) / (REVEAL_DUR - REVEAL_FUZZY)))
+        local lock_k = Motion.ease(lock)
+        local reveal_k = Motion.ease(p)
+        idx = tonumber(idx) or 0
+
+        -- 0.00-0.20s fuzzy capture: 4-corner bracket hovers +9*s outward and converges with mild sin breathing.
+        local br = 6.5 * s + 9 * s * (1 - cap)
         local arm = 3.2 * s
         local th = max(1, 1.3 * s)
-        local sh_a = floor(ma * 0.52)
-        -- 1. Restrained semi-transparent holo backing tile inside 4-corner bracket (alpha 42-62 scaled by fade/op)
-        local bg_a = floor(min(62, max(0, 52 * (ma / 238))))
+        local vis = min(1, ma / 240)
+        local breathe = 1.0
+        if age < REVEAL_FUZZY then
+            breathe = 0.90 + 0.10 * math.sin(age * 52 + idx * 1.7)
+        end
+        local va = floor(ma * (0.42 + 0.58 * reveal_k) * breathe)
+        if va < 0 then va = 0 elseif va > 255 then va = 255 end
+        local sh_a = floor(va * 0.52)
+
+        -- 1. Restrained semi-transparent holo backing tile inside bracket (settles to alpha 42-62 once locked)
+        --    overlaid with a brighter capture mist that fades as the fuzzy phase resolves.
+        local bg_a = floor(min(62, max(0, 52 * vis)))
         if bg_a > 2 then
             rect(sx - br, sy - br, br * 2, br * 2, col_t, bg_a)
             rect(sx - br + 1, sy, max(1, br * 2 - 2), 1, WHITE, floor(bg_a * 0.45))
         end
+        local fog_a = floor(90 * (1 - cap) * vis)
+        if fog_a > 1 then
+            Materials.paint('td2_body', sx - br, sy - br, br * 2, br * 2, col_t, fog_a)
+        end
+
         -- 2. 4-corner micro square bracket (with subtle dark backing)
         local corners = {
             { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 },
@@ -216,30 +334,61 @@ do
             local hx, vy = -corners[ci][1] * arm, -corners[ci][2] * arm
             line(cx, cy + 1, cx + hx, cy + 1, th + 0.8 * s, DARK, sh_a)
             line(cx + 1, cy, cx + 1, cy + vy, th + 0.8 * s, DARK, sh_a)
-            line(cx, cy, cx + hx, cy, th, col_t, ma)
-            line(cx, cy, cx, cy + vy, th, col_t, ma)
+            line(cx, cy, cx + hx, cy, th, col_t, va)
+            line(cx, cy, cx, cy + vy, th, col_t, va)
         end
-        -- 1px center dot
-        rect(sx - 0.8 * s, sy - 0.8 * s, max(1.4, 1.6 * s), max(1.4, 1.6 * s), col_t, ma)
+        -- Center dot: soft during fuzzy capture, crisp after lock.
+        local dot_a = floor(va * (0.65 + 0.35 * lock_k))
+        rect(sx - 0.8 * s, sy - 0.8 * s, max(1.4, 1.6 * s), max(1.4, 1.6 * s), col_t, dot_a)
 
-        -- 2. Crisp 1px vertical stem rising straight from square bracket to overhead caret
+        -- 3. Crisp 1px vertical stem rising bottom-to-top by Motion.ease(lock)
         local stem_h = (tier >= 4 and 34 or 28) * s
         local stem_y = max(24 * s, sy - stem_h)
         local top_start = sy - br - 1
-        if top_start > stem_y + 4 * s then
-            line(sx, top_start, sx, stem_y + 4 * s, max(1, s), col_t, floor(ma * 0.78))
+        local stem_a = floor(ma * 0.78 * (0.35 + 0.65 * lock_k))
+        if lock > 0 and top_start > stem_y + 4 * s then
+            local top_now = top_start - (top_start - (stem_y + 4 * s)) * lock_k
+            if top_start - top_now > 0.5 then
+                line(sx, top_start, sx, top_now, max(1, s), col_t, stem_a)
+            end
         end
 
-        -- 3. Overhead tier-colored caret (reusing authentic TD2 td2_detect_mark with subtle dark backing)
+        -- 4. Overhead tier-colored caret (authentic TD2 td2_detect_mark) sharpens into place during lock
         local msz = 11 * s
-        Materials.paint('td2_detect_mark', sx - msz * 0.5 + 1, stem_y - msz * 0.5 + 1, msz, msz, DARK, sh_a)
-        Materials.paint('td2_detect_mark', sx - msz * 0.5, stem_y - msz * 0.5, msz, msz, col_t, ma)
+        local caret_a = floor(ma * (0.18 + 0.82 * lock_k))
+        if caret_a > 0 then
+            Materials.paint('td2_detect_mark', sx - msz * 0.5 + 1, stem_y - msz * 0.5 + 1, msz, msz, DARK, floor(caret_a * 0.52))
+            Materials.paint('td2_detect_mark', sx - msz * 0.5, stem_y - msz * 0.5, msz, msz, col_t, caret_a)
+        end
 
-        -- Optional compact distance tag (e.g. 12M)
-        if dist_m and dist_m > 0 and dist_m < 999 then
-            local lbl = string.format('%02dM', floor(dist_m + 0.5))
-            if Waist and type(Waist.glyph) == 'function' then
-                Waist.glyph(lbl, sx, stem_y - msz * 0.5 - 10 * s, 9.5 * s, col_t, floor(ma * 0.92), 'center', nil, true)
+        -- 5. Distance tag: deterministic scan jitter during the first 0.18s, then crisp XXM easing to alpha 240.
+        local dist_a = floor(ma * min(1, 0.18 + 0.82 * lock_k))
+        local dist_ok = dist_m and dist_m > 0 and dist_m < 999
+        local dist_y = stem_y - msz * 0.5 - 10 * s
+        if dist_ok and Waist and type(Waist.glyph) == 'function' and dist_a > 0 then
+            local shown_d = floor(dist_m + 0.5)
+            if age < 0.18 then
+                shown_d = (floor(age * 45) + idx) % 99
+            end
+            local lbl = string.format('%02dM', shown_d)
+            Waist.glyph(lbl, sx, dist_y, 9.5 * s, col_t, dist_a, 'center', nil, true)
+        end
+
+        -- 6. Restrained friendly name only once reveal >= 0.35; overlong names keep the marker clean (XXM only).
+        if friendly and p >= 0.35 then
+            local is_ascii = not friendly:find('[\128-\255]')
+            local name_a = floor(ma * 0.78 * min(1, 0.22 + 0.78 * lock_k))
+            local fits = true
+            if is_ascii and Waist and type(Waist.glyph_width) == 'function' then
+                fits = Waist.glyph_width(friendly, 8.0 * s) <= 72 * s
+            end
+            if fits and name_a > 0 then
+                local name_y = sy + br + 4 * s
+                if is_ascii and Waist and type(Waist.glyph) == 'function' then
+                    Waist.glyph(friendly, sx, name_y, 8.0 * s, col_t, name_a, 'center', 72 * s, true)
+                elseif type(text) == 'function' and type(fit_size) == 'function' then
+                    text(friendly, sx, name_y, fit_size(friendly, 8.5 * s, 64 * s, 9.0 * s), col_t, name_a, 'center')
+                end
             end
         end
     end
@@ -291,6 +440,7 @@ do
 
         -- 2. Fig.2 enemy lock brackets: 4-corner micro square + 1px vertical stem + overhead caret (max 8)
         if type(list) == 'table' and #list > 0 and type(project_fn) == 'function' then
+            prune_reveal(now)
             local shown = 0
             for i = 1, #list do
                 if shown >= Pulse.MAX_MARKERS then break end
@@ -300,10 +450,12 @@ do
                     if sx and sy and sx > 12 and sx < M3.sw - 12 and sy > 12 and sy < M3.sh - 12 then
                         shown = shown + 1
                         local fade = e.t and max(0, min(1, 1 - (now - e.t) / 2.6)) or 1
-                        local ma = floor(238 * fade * op)
+                        local ma = floor(240 * fade * op)
                         if ma > 6 then
                             local tier = Pulse.enemy_tier(e)
-                            draw_lock_bracket(sx, sy, s, tier, tier_color(tier), ma, tonumber(e.dist))
+                            local rage = reveal_age(e, now)
+                            draw_lock_bracket(sx, sy, s, tier, tier_color(tier), ma, tonumber(e.dist),
+                                rage, i, friendly_enemy_name(e))
                         end
                     end
                 end
