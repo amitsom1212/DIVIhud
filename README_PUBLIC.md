@@ -1,6 +1,6 @@
-# DIVIhud 2.7.1 (Public Edition)
+# DIVIhud 2.8.0 (Public Edition)
 
-Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, dynamic stratagem ready pulses, enemy armor bars, hitmarkers, and a 6-namespace SHD tactical voice channel.
+Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, dynamic stratagem ready pulses, enemy armor bars, 5-level TD2 hitmarkers with diamond weakspot X, 4-color floating damage column, dark-orange pulse scan & threat banner, non-bounce throw arc estimate & `D.strikes()` markers, and a 6-namespace SHD tactical voice channel.
 
 This Public Edition defaults to **pure English** across all HUD readouts, popups, subtitles, and MDL Settings, ships baked glyph sheets from the open-source **Rajdhani** typeface (SIL Open Font License 1.1), and lets you switch freely between **English / Bilingual (EN+ZH) / Chinese** in-game.
 
@@ -8,32 +8,36 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 
 - **MDL3.6 `3.6.0-dev.1`** (remove/disable legacy MDL3 3.0 before installing)
 - **HD2 Data Hub `0.7.5`**
-- Pure Lua 5.1 runtime (no LuaJIT / `ffi` / `bit`); EAC-compatible MDL3 addon packaging
+- Pure Lua 5.1 runtime (no LuaJIT / `ffi` / `bit` / `PhysicsWorld.raycast`); EAC-compatible MDL3 addon packaging
 - Enable only one HUD overlay mod at a time
 
-## Highlights
+## Highlights (2.8.0)
 
-- **Language Switch (`HUD / Subtitle Language`)**: Toggle instantly between `English` (default in Public Edition), `Bilingual (EN+ZH)`, and `Chinese`. In English mode, comms subtitles, speaker tags (`ISAC`, `MANNY`, `KELSO`, `DISPATCH`, `PILOT`, `QUARTER`, `RHODES`, `KEENER`, `NPC`), warning badges, POI discovery cards, weapon mode cards, and enemy health bars display pure English with compact auto-wrapped subtitle framing.
-- **SHD Joint Tactical Channel (6 namespaces / 177 audio clips / 8 voices)**:
-  - `sfx` (9 transient comms/glitch/jammer-off cues)
-  - `vo` (55 core ISAC & base radio clips)
-  - `manny` (15 Manny Ortega tactical radio lines)
-  - `vo_ext` (32 extended ISAC lines: proximity jam, ICBM, SAM, hazards, weak points, teamkill/rogue alerts)
-  - `radio_ext` (34 joint radio lines: Manny, Kelso, Dispatch, Pilot)
-  - `easter` (32 tiered idle & banter lines: Quartermaster, Rhodes, Keener, Kelso, Manny, Dispatch, NPC)
-  - Without-replacement **Shuffle Bag** selection with cross-cycle duplicate guard, 4-level priority preemption (P0/P1 immediately interrupt idle banter), friendly-fire P0 preemption, `60s / 120s` tiered idle ladder, and Kelso/Keener fish-tacos continuity.
-- **Restrained TD2 Waist Panel**:
-  - 90-degree sharp etched frosted glass plates (`td2_body` 46%, `td2_slot` 51%, `td2_comms` 54%)
-  - 3-layer top bar stack (auto-hiding backpack rail, 15-segment `5 | 5 | 5` rectangular 150 HP bar with 4.0s blue stim window and white damage trail, stamina/heat hairline)
-  - 3 nearest POI distances with 0.35s throttle & 8m hysteresis, 2 nearest POI icons, grenade/stim tiles, and big centered ready stratagem icons with concurrent `slot.join` flash
-- **Safe Latency Placement**: Defaults to the lower mid-left safe slot to avoid overlapping Objective Tracker rows, configurable via `Latency Position` (`Safe Default` / `Top Left` / `Mid Left` / `Off`).
-- **SIL OFL 1.1 Typography**: Baked crisp glyph sheets from **Rajdhani** (`licenses/OFL.txt`).
+- **P0 Performance & Robustness Guard**: Fixed-rect placeholders across the 15-segment player HP bar, 20-segment backpack rail, and enemy cards to avoid MDL3 ordered canvas rebuilds; quantized `same_pixels` early-exit for `canvas_waist`; `0.45s` Q-mark prewarm + instant withdraw; module-level `pcall` circuit breaker (`50ms` / `6ms x 3`, exponential backoff `2s -> 16s`); `1.2s` respawn settle guard; `0.5s` FOV cache; and `120 <-> 30 Hz` adaptive fx step decoupled from Hub data sampling.
+- **5-Level TD2 Hitmarker & 4-Color Damage Column**:
+  - `kill` (thick `#C33848` X + inner orange micro-ticks), `head` (`#DF433D` X), `weakspot` (4-petal tapered diamond yellow X `#E2BA54`, combo refresh to `0.36s`), `armor` (`#73AFAD`), and `hit` (`#B93C4C`), all with 1px dark backing outline and 4-way reticle flash.
+  - Right-aligned vertical damage column (`layout = 'column'`, white / `#73AFAD` / `#E28A2B` / `#DF433D`, max 9 rows, `1.05s` life).
+- **20-Segment All-Backpack Top Rail & Pulse Scan**:
+  - Supports all valid `D.backpacks()` types (`deposit`, `shield`, `directional_shield`, `jump_pack`, `hover_pack`, `recharge`, `health`, `warp_pack`, `guard_dog`, `explosive`); strictly hides and reclaims `top_pad` when absent or `'other'`, with restrained `etch_sweep` shimmer (`alpha <= 160`).
+  - Pure Lua dark-orange pulse wave (`alpha <= 36`), enemy markers (max 8), `#AB4C4B` `XX THREATS DETECTED` banner, and `5Hz -> 10Hz` 3s burst polling (`D.entities` + `D.marks`).
+- **Strikes & Basic Non-Bounce Throw Arc Estimate**:
+  - 4-point pinhole projection basis with Liang-Barsky HUD rectangle clipping so markers never cover the waist panel or subtitles.
+  - `D.strikes()` barrage landing rings and Eagle flight paths, plus pure Lua 2D **basic non-bounce throw parabola estimate** (`#FBEBE1` dashed arc, `#E98231` landing ring, `05M` tag). *Note: basic non-bounce estimate for reference only.*
+- **SHD Joint Tactical Channel (6 namespaces / 183 audio clips / 170 captions / 9 speakers)**:
+  - Expanded in 2.8.0 with `sfx_kill_confirm`, `sfx_headshot`, `sfx_weakspot`, `sfx_pulse_scan`, `vx_scan`, and `vx_hostiles`.
+  - *Notice*: Friendly-fire P0 voice alerts (`Cue.on_friendly_fire`) are temporarily disabled in 2.8.0 to eliminate false positives until upstream `kill_attributed` supplies `victim.peer`.
+- **Language Switch (`HUD / Subtitle Language`)**: Toggle instantly between `English` (default in Public Edition), `Bilingual (EN+ZH)`, and `Chinese`.
+- **Restrained TD2 Waist Panel**: 90-degree sharp etched frosted glass plates (`td2_body` 46%, `td2_slot` 51%, `td2_comms` 54%), 15-segment `5 | 5 | 5` rectangular 150 HP bar with 4.0s blue stim window, 3 nearest POI distances, grenade/stim tiles, and centered ready stratagem icons (`carryablebombsting` separated from `s123`).
+- **Safe Latency Placement & SIL OFL 1.1 Typography**: Defaults to the lower mid-left safe slot; baked glyph sheets from **Rajdhani** (`licenses/OFL.txt`).
 
 ## Key Settings (ESC -> MDL Settings -> DIVIhud)
 
 | Setting | Default | Notes |
 |---|---|---|
 | `HUD / Subtitle Language` | `English` | `English` / `Bilingual (EN+ZH)` / `Chinese` |
+| `Pulse Scan & Threat Banner` | `ON` | Toggle dark-orange pulse wave, markers, and threat banner |
+| `Pulse Opacity` | `1.0` | `0.0 - 1.0` multiplier for pulse layer opacity |
+| `Throw Arc & Strikes (Est.)` | `ON` | Basic non-bounce throw arc estimate (reference only) + `D.strikes()` |
 | `Voice Mode` | `TD2 ISAC` | `Off` / `SFX Only` / `TD2 ISAC` |
 | `Voice Volume` / `SFX Volume` | `40` / `30` | `0` mutes the respective layer |
 | `Joint Radio Channel` | `ON` | Controls `radio_ext` (releases namespace immediately when OFF) |

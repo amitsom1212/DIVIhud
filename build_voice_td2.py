@@ -434,6 +434,127 @@ def build_ext_only(work_dir: Path | None = None) -> dict:
     return manifest
 
 
+SFX_V280_DELTA = [
+    ("sfx_kill_confirm", "S", "tu23_sfx_ui_bonuskill_6c7bf0e5.wav", 0.0, 0.45, 0.04),
+    ("sfx_headshot", "W", "Audio Files/0046_Chirp.mp3", 0.0, 0.25, 0.03),
+    ("sfx_weakspot", "S", "y8s2/ca04/ambience/emitters/y8s2_sfx_amb_lunartag_arenabeephi_04ae6944.wav", 0.0, 0.16, 0.03),
+    ("sfx_pulse_scan", "W", "Audio Files/0006_DZScan.mp3", None, None, None),
+]
+
+VO_EXT_V280_DELTA = [
+    ("vx_scan", "V", "play_vai_sv_shd_scan_sob_0101_shd_shd_904162.wav", None, None, None),
+    ("vx_hostiles", "V", "play_vai_sv_shd_hosti_hnd_0201_shd_shdur_904340.wav", None, None, None),
+]
+
+
+def _merge_lua_ns(existing_lua: Path, extra_lua: Path) -> dict[str, int]:
+    """Append newly packed entries from extra_lua into existing_lua, preserving old entries verbatim."""
+    old_text = existing_lua.read_text(encoding="utf-8")
+    new_text = extra_lua.read_text(encoding="utf-8")
+    old_pairs = dict(re.findall(r'^\["([^"]+)"\]="([^"]*)",$', old_text, re.M))
+    new_pairs = dict(re.findall(r'^\["([^"]+)"\]="([^"]*)",$', new_text, re.M))
+    added = []
+    for k, v in new_pairs.items():
+        if k not in old_pairs:
+            added.append(f'["{k}"]="{v}",')
+    if added:
+        marker = "\n}}"
+        idx = old_text.rfind(marker)
+        if idx < 0:
+            raise ValueError(f"Could not find closing table marker in {existing_lua}")
+        merged = old_text[:idx] + "\n" + "\n".join(added) + old_text[idx:]
+        existing_lua.write_text(merged, encoding="utf-8", newline="\n")
+    final_pairs = {**old_pairs, **new_pairs}
+    return {k: len(v) for k, v in final_pairs.items()}
+
+
+def build_v280_delta(work_dir: Path | None = None) -> dict:
+    """Incrementally append 4 SFX + 2 ISAC VO clips for DIVIhud 2.8.0 (177 -> 183)."""
+    work = Path(work_dir) if work_dir is not None else WORK_DEFAULT
+    manifest_path = work / "voice_manifest.json"
+    sfx_lua = work / "voice_sfx.lua"
+    vo_ext_lua = work / "voice_vo_ext.lua"
+    existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+    existing_keys = {e["key"] for e in existing["clips"]}
+    want_sfx = [c for c in SFX_V280_DELTA if c[0] not in existing_keys]
+    want_vo = [c for c in VO_EXT_V280_DELTA if c[0] not in existing_keys]
+    if not want_sfx and not want_vo:
+        print("OK (v280 delta already present):", existing["total_clips"], "clips")
+        return existing
+
+    new_entries = []
+    with TemporaryDirectory(prefix="divhud_v280_") as td:
+        temp = Path(td)
+        extract_dir = temp / "rar"
+        extract_dir.mkdir()
+        rar_files = [rel for _, code, rel, *_ in want_sfx if code == "W"]
+        if rar_files:
+            if not W_RAR.exists():
+                raise FileNotFoundError(f"Missing RAR archive: {W_RAR}")
+            subprocess.run(["tar", "-xf", str(W_RAR), "-C", str(extract_dir), *rar_files], check=True)
+
+        if want_sfx:
+            wav_dir = temp / "sfx_delta"
+            wav_dir.mkdir()
+            wavs, sfx_entries = [], []
+            for key, code, rel, start, dur, fade in want_sfx:
+                src = (extract_dir / rel) if code == "W" else (SRC_ROOTS[code] / rel)
+                if not src.exists():
+                    raise FileNotFoundError(f"Missing SFX source for {key}: {src}")
+                out_wav = wav_dir / f"{key}.wav"
+                actual_dur, peak, method = _transcode_clip(key, src, out_wav, start, dur, fade)
+                wavs.append(out_wav)
+                sfx_entries.append({
+                    "key": key, "ns": NS_SFX, "dur": actual_dur,
+                    "ch": TARGET_CHANNELS, "sr": TARGET_RATE, "sw": 2,
+                    "peak": peak, "norm": method, "codec": "adpcm",
+                    "source": f"{code}/{rel}",
+                    "trim": [start, dur, fade] if (start is not None or dur is not None or fade is not None) else None,
+                })
+            tmp_sfx_lua = temp / "sfx_delta.lua"
+            _pack_namespace(wavs, tmp_sfx_lua, temp)
+            sfx_b64 = _merge_lua_ns(sfx_lua, tmp_sfx_lua)
+            for e in sfx_entries:
+                e["b64_len"] = sfx_b64[e["key"]]
+            new_entries.extend(sfx_entries)
+
+        if want_vo:
+            wav_dir = temp / "vo_delta"
+            wav_dir.mkdir()
+            wavs, vo_entries = [], []
+            for key, code, rel, start, dur, fade in want_vo:
+                src = SRC_ROOTS[code] / rel
+                if not src.exists():
+                    raise FileNotFoundError(f"Missing VO source for {key}: {src}")
+                out_wav = wav_dir / f"{key}.wav"
+                actual_dur, peak, method = _transcode_clip(key, src, out_wav, start, dur, fade)
+                wavs.append(out_wav)
+                vo_entries.append({
+                    "key": key, "ns": NS_VO_EXT, "dur": actual_dur,
+                    "ch": TARGET_CHANNELS, "sr": TARGET_RATE, "sw": 2,
+                    "peak": peak, "norm": method, "codec": "adpcm",
+                    "source": f"{code}/{rel}", "trim": None,
+                })
+            tmp_vo_lua = temp / "vo_delta.lua"
+            _pack_namespace(wavs, tmp_vo_lua, temp)
+            vo_b64 = _merge_lua_ns(vo_ext_lua, tmp_vo_lua)
+            for e in vo_entries:
+                e["b64_len"] = vo_b64[e["key"]]
+            new_entries.extend(vo_entries)
+
+    all_entries = existing["clips"] + new_entries
+    ns_b64 = {}
+    for ns in (NS_SFX, NS_VO, NS_MANNY, NS_VO_EXT, NS_RADIO_EXT, NS_EASTER):
+        rows = [e for e in all_entries if e["ns"] == ns]
+        ns_b64[ns] = (len(rows), sum(e["b64_len"] for e in rows))
+    manifest = _write_dur_and_manifest(work, all_entries, ns_b64)
+    _verify_lua_compile([sfx_lua, vo_ext_lua, work / "voice_dur.lua"])
+    print(f"OK (v280 delta): {manifest['total_clips']} clips "
+          f"(SFX={ns_b64[NS_SFX][0]}, VO_EXT={ns_b64[NS_VO_EXT][0]}), "
+          f"total_b64={manifest['total_b64']:,} (~{manifest['total_b64'] / 1024 / 1024:.2f} MiB b64)")
+    return manifest
+
+
 def build_all(work_dir: Path | None = None, rebuild_all: bool = False) -> dict:
     work = Path(work_dir) if work_dir is not None else WORK_DEFAULT
     work.mkdir(parents=True, exist_ok=True)
@@ -546,8 +667,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, default=WORK_DEFAULT)
     parser.add_argument("--rebuild-all", action="store_true", help="Re-transcode all 177 clips including existing 79")
+    parser.add_argument("--v280-delta", action="store_true", help="Append 4 SFX + 2 ISAC VO clips for DIVIhud 2.8.0")
     args = parser.parse_args()
-    build_all(args.work, rebuild_all=args.rebuild_all)
+    if args.v280_delta:
+        build_v280_delta(args.work)
+    else:
+        build_all(args.work, rebuild_all=args.rebuild_all)
 
 
 if __name__ == "__main__":

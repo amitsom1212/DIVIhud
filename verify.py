@@ -21,7 +21,7 @@ def verify_archive(path, font_profile="borda"):
     original_manifest = json.loads(base["manifest.json"])
     manifest = json.loads(release["manifest.json"])
     assert UUID(manifest["Guid"]) == UUID(original_manifest["Guid"])
-    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 15
+    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 16
     assert "DIVIhud" in manifest["Name"] and VERSION in manifest["Name"]
     assert "licenses/MITNC-1.0.txt" in release, "Both builds must ship licenses/MITNC-1.0.txt"
     mitnc_text = release["licenses/MITNC-1.0.txt"].decode("utf-8")
@@ -130,7 +130,7 @@ def verify_archive(path, font_profile="borda"):
 
 def verify_voice_and_subs(src):
     manifest = json.loads((WORK / "voice_manifest.json").read_text(encoding="utf-8"))
-    assert manifest["total_clips"] == 177
+    assert manifest["total_clips"] == 183
     assert manifest["sample_rate"] == 24000 and manifest["channels"] == 1 and manifest["codec"] == "adpcm"
     assert manifest["max_key_b64"] < 12_000_000 and manifest["total_b64"] < 44_000_000
     assert len(manifest["namespaces"]) == 6
@@ -159,7 +159,7 @@ def verify_voice_and_subs(src):
         "radio_ext": set(radio_ext_tbl["sounds"].keys()),
         "easter": set(easter_tbl["sounds"].keys()),
     }
-    expected_counts = {"sfx": 9, "vo": 55, "manny": 15, "vo_ext": 32, "radio_ext": 34, "easter": 32}
+    expected_counts = {"sfx": 13, "vo": 55, "manny": 15, "vo_ext": 34, "radio_ext": 34, "easter": 32}
     all_keys = set()
     for name, ks in groups.items():
         assert len(ks) == expected_counts[name], (name, len(ks))
@@ -168,8 +168,8 @@ def verify_voice_and_subs(src):
     dur_keys = set(dur_tbl.keys())
     sub_keys = set(subs_tbl.keys())
     spoken_keys = all_keys - groups["sfx"]
-    assert all_keys == dur_keys and len(dur_keys) == 177
-    assert sub_keys == spoken_keys and len(sub_keys) == 168
+    assert all_keys == dur_keys and len(dur_keys) == 183
+    assert sub_keys == spoken_keys and len(sub_keys) == 170
 
     allowed = set(CHARACTERS + " ")
     valid_speakers = {"ISAC", "MANNY", "KELSO", "DISPATCH", "PILOT", "QUARTER", "RHODES", "KEENER", "NPC"}
@@ -181,7 +181,7 @@ def verify_voice_and_subs(src):
         seen_speakers.add(row["s"])
     assert seen_speakers == valid_speakers, seen_speakers
     print(f"Voice & subtitles verified inside shipped Lua: 6 NS / {len(all_keys)} clips "
-          f"(SFX=9, VO=55, MANNY=15, VO_EXT=32, RADIO_EXT=34, EASTER=32), "
+          f"(SFX=13, VO=55, MANNY=15, VO_EXT=34, RADIO_EXT=34, EASTER=32), "
           f"bilingual subs={len(sub_keys)}, speakers={len(seen_speakers)}, "
           f"max_key_b64={manifest['max_key_b64']:,}, total_b64={manifest['total_b64']:,}.")
 
@@ -244,7 +244,7 @@ def verify_lua(src, names, font_profile="borda"):
     test_source = src.rstrip().removesuffix("return M") + (
         "return {mod=M, renderer=M3, cfg=CFG, register=register_settings, "
         "lookup=StratagemIcons.resolve, refresh_stratagems=refresh_stratagems, "
-        "places=Places, cue=Cue, guard=M3.guard, draw=draw, state=S, "
+        "places=Places, cue=Cue, guard=M3.guard, pulse=M3.pulse, arc=M3.arc, draw=draw, state=S, "
         "stratagem_called=on_stratagem_called, mission_started=on_mission_started, "
         "mission_ended=Cue.on_mission_ended, "
         "bughole_destroyed=on_bughole_destroyed, kill_attributed=on_kill_attributed, "
@@ -340,6 +340,8 @@ def _render_backdrop(frames, images, mode, out_path, font_path, font_profile="bo
                     draw.rectangle(box, outline=color, width=max(1, round(opts)))
             elif kind == "line":
                 draw.line((x, y, opts[1], opts[2]), fill=color, width=max(1, round(opts[3])))
+            elif kind == "triangle":
+                draw.polygon([(x, y), (opts[1], opts[2]), (opts[3], opts[4])], fill=color)
             elif kind == "circle":
                 r = d["w"]
                 draw.ellipse((x - r, y - r, x + r, y + r), outline=color, width=1)

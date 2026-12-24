@@ -127,6 +127,8 @@ do
             idle_weapon=nil,
             taco_seen=nil,
             ended_playing_until=nil,
+            cd_pulse=0,
+            cd_hit_sfx=0,
         }
     end
     local MSTATE=fresh_mission()
@@ -1049,6 +1051,49 @@ do
         if CFG.jammer_alert==false or now<MSTATE.cd_jam_call then return end
         MSTATE.cd_jam_call=now+8
         enqueue(0,{step_item('sfx_denied',0.10),step_item('vo_access_denied',0.0)},now)
+    end
+
+    function Cue.play_hit_sfx(kind,now)
+        if not want_sfx() then return false end
+        now=tonumber(now) or clock
+        local min_gap=(kind=='kill' or kind=='head') and 0.05 or 0.08
+        if now<(MSTATE.cd_hit_sfx or 0) then return false end
+        local key,scale
+        if kind=='kill' then key,scale='sfx_kill_confirm',0.85
+        elseif kind=='head' then key,scale='sfx_headshot',0.75
+        elseif kind=='weakspot' then key,scale='sfx_weakspot',0.60
+        elseif kind=='hit' then key,scale='sfx_tick',0.38
+        else return false end
+        local api=ensure_audio(now)
+        if not api or not ready_map.sfx then return false end
+        local src=DATA_BY_LAYER.sfx and DATA_BY_LAYER.sfx.sounds and DATA_BY_LAYER.sfx.sounds[key]
+        if not src then return false end
+        local okr,rdy,why=pcall(api.ready,NS_SFX,key)
+        if okr and not rdy then
+            if type(why)=='string' and why:find('upload',1,true) then
+                pcall(api.upload,NS_SFX,key,src)
+            end
+            return false
+        end
+        local okp=pcall(api.play,NS_SFX,key,{role='sfx',volume=vol_for('sfx',scale)})
+        if okp then
+            MSTATE.cd_hit_sfx=now+min_gap
+            return true
+        end
+        return false
+    end
+
+    function Cue.on_pulse_scan(hostile_count,now)
+        now=tonumber(now) or clock
+        if now<(MSTATE.cd_pulse or 0) then return false end
+        MSTATE.cd_pulse=now+25
+        local steps={step_item('sfx_pulse_scan',0.12)}
+        if (tonumber(hostile_count) or 0)>0 then
+            steps[#steps+1]=step_item('vx_hostiles',0.0)
+        else
+            steps[#steps+1]=step_item('vx_scan',0.0)
+        end
+        return enqueue(2,steps,now)
     end
 
     function Cue.on_friendly_fire(_,now)

@@ -85,9 +85,13 @@ ZH_MAP = {
     "m_clear_zone_01": "红色警戒解除，一切安全。",
     "m_clear_zone_02": "好了，局势已经稳定，红色警戒解除。",
     "m_thanks_01": "谢谢你守护我们的安全，特工。",
+    "vx_scan": "正在扫描。",
+    "vx_hostiles": "侦测到敌对目标。",
 }
 
 MANNY_EN_MAP = {
+    "vx_scan": "Scanning.",
+    "vx_hostiles": "Hostiles detected.",
     "m_kill_01": "Target down. Good job.",
     "m_kill_02": "You got the target. Nice.",
     "m_kill_03": "Target neutralized. Good work.",
@@ -110,8 +114,36 @@ def build_subs(work_dir: Path | None = None) -> Path:
     from generate_assets import CHARACTERS
 
     work = Path(work_dir) if work_dir is not None else WORK_DEFAULT
+    out = work / "voice_subs.lua"
     manifest = json.loads((work / "voice_manifest.json").read_text(encoding="utf-8"))
     vo_keys = sorted(c["key"] for c in manifest["clips"] if not c["key"].startswith("sfx_"))
+    if not SCRIPT_DOC.exists() and out.exists():
+        old_text = out.read_text(encoding="utf-8")
+        existing = dict(re.findall(r'^    \["([^"]+)"\]=(\{.*\}),$', old_text, re.M))
+        en_map = dict(MANNY_EN_MAP)
+        zh_map = dict(ZH_MAP)
+        speaker_map: dict[str, str] = {}
+        ext_data = json.loads(EXT_CATALOG.read_text(encoding="utf-8"))
+        for group_name in ("vo_ext", "radio_ext", "easter"):
+            for item in ext_data[group_name]:
+                k = item["key"]
+                en_map[k] = item["en"]
+                zh_map[k] = item["zh"]
+                speaker_map[k] = item["speaker"]
+        rows = {}
+        for k in vo_keys:
+            if k in existing:
+                rows[k] = existing[k]
+            else:
+                speaker = speaker_map.get(k, "ISAC")
+                rows[k] = f"{{s={json.dumps(speaker)},en={json.dumps(en_map[k])},zh={json.dumps(zh_map[k], ensure_ascii=False)}}}"
+        lines = [f"-- Generated bilingual subtitles (EN + ZH) for DIVIhud 2.8.0 ({len(vo_keys)} spoken clips).", "return {"]
+        for key in vo_keys:
+            lines.append(f"    [{json.dumps(key)}]={rows[key]},")
+        lines.append("}\n")
+        out.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+        print(f"Updated {out} incrementally ({len(vo_keys)} bilingual captions)")
+        return out
     doc = SCRIPT_DOC.read_text(encoding="utf-8")
 
     # Parse English transcripts from Sections 4.2 & 4.3 tables and merge Manny + 2.7.0 ext catalogs.

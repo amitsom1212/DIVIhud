@@ -424,20 +424,24 @@ local CFG = {
     icon_mono      = false,
     icon_outline   = 1,
     damage = {
-        on       = true,   -- 伤害数字（只显示自己造成的伤害）
-        max      = 16,     -- 同屏最多几个
-        life     = 0.75,   -- 存活秒数（全境偏短）
-        rise     = 26,     -- 上升像素（全境幅度小）
-        size     = 24,     -- 普通字号
-        big_size = 30,     -- 大伤害字号
-        big      = 150,    -- 伤害 >= 这个值用橙色调
-        merge    = 0,      -- 0 = 每次伤害独立跳数字（不合并）
-        dx       = 10,     -- 相对目标位置的横向偏移
-        kills    = true,   -- 击杀那一下也跳数字（用最后记住的血量推算）
+        on       = true,      -- 伤害数字（只显示自己造成的伤害）
+        layout   = 'column',  -- 2.8.0: 'column'（准星右侧 TD2 竖列）| 'world'（旧版世界投影）
+        col_x    = 178,       -- column 模式：相对准星右偏移（参考像素）
+        col_y    = 66,        -- column 模式：相对准星底边上抬偏移（参考像素，避开 POI 卡与威胁横幅）
+        col_max  = 9,         -- column 模式：最多保留行数（8~10）
+        max      = 16,        -- 同屏最多几个
+        life     = 1.05,      -- 存活秒数（TD2 1.0~1.2s）
+        rise     = 32,        -- 上升像素（柔和上浮）
+        size     = 22,        -- 普通字号
+        big_size = 27,        -- 高伤/爆头/击杀字号
+        big      = 150,       -- 伤害 >= 这个值用橙色调
+        merge    = 0,         -- 0 = 每次伤害独立跳数字（不合并）
+        dx       = 10,        -- world 模式横向偏移
+        kills    = true,      -- 击杀那一下也跳数字（用最后记住的血量推算）
         kill_fallback_max = true, -- 没记住血量时用目标最大血量顶替
-        blast_window = 1.2,  -- 我们自己造成的爆炸，多少秒内的伤害算我们的
+        blast_window = 1.2,   -- 我们自己造成的爆炸，多少秒内的伤害算我们的
         blast_radius = 20,
-        pending_life = 0.6,  -- 未归属伤害最多等这么久，等爆炸事件到达后补认   -- 爆炸点多少米内的目标算被这次爆炸击中
+        pending_life = 0.6,   -- 未归属伤害最多等这么久，等爆炸事件到达后补认
     },
     health_dividers = true,  -- 两条 1px 纯白线把血条分成三格
     health_division = false, -- 血条全境版（敌对红底/橙色前景）；关=0.8.29 观感
@@ -914,6 +918,8 @@ end
 -- @places
 -- @waist
 -- @hologram
+-- @pulse
+-- @arc
 
 -- 伤害数字：main 给的坐标是实际屏幕像素、底边原点（TD2 竖排分级：白 / 亮橙 / 绯红）
 local function damage(state)
@@ -929,7 +935,7 @@ local function damage(state)
         local c = e.c or { 248, 248, 246 }
         local a = tonumber(e.a) or 255
         if e.glyph then
-            Waist.glyph(e.t, x, yt, size, c, a, 'left')
+            Waist.glyph(e.t, x, yt, size, c, a, 'left', nil, true)
         else
             text(e.t, x, yt, size, c, a)
         end
@@ -1860,7 +1866,11 @@ local function hitmarker(state)
     if type(hm) ~= 'table' or not hm.t0 then return end
     local now = tonumber(state.now) or 0
     local kind = hm.kind or 'hit'
-    local dur = kind == 'kill' and 0.24 or (kind == 'armor' and 0.20 or 0.16)
+    -- Slice 2 (v2 TD2 5-level hitmarker): kill > head > weakspot > armor > hit
+    local dur = kind == 'kill' and 0.28
+        or (kind == 'head' and 0.24
+        or (kind == 'weakspot' and 0.36
+        or (kind == 'armor' and 0.20 or 0.18)))
     local age = now - hm.t0
     if age < 0 or age >= dur then return end
 
@@ -1872,23 +1882,78 @@ local function hitmarker(state)
     local ease = 1 - (1 - k) ^ 3
     local alpha = math.floor(255 * (1 - k * k))
     if alpha <= 0 then return end
+    local dark = { 8, 10, 14 }
+    local oa = math.floor(alpha * 0.72)
+
+    -- 4-way outer reticle flash (0.12s on hit/kill; white on headshot per v2 spec)
+    if age < 0.12 and (kind == 'hit' or kind == 'kill' or kind == 'head') then
+        local fc = kind == 'kill' and { 195, 56, 72 } or (kind == 'head' and { 255, 255, 255 } or { 185, 60, 76 })
+        local fa = math.floor(235 * (1 - age / 0.12))
+        local r0, rl = 18 * s, 6 * s
+        for _, dir in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+            local ox1, oy1 = cx + dir[1] * r0, cy + dir[2] * r0
+            local ox2, oy2 = cx + dir[1] * (r0 + rl), cy + dir[2] * (r0 + rl)
+            line(ox1, oy1, ox2, oy2, math.max(1.5, 2.2 * s), dark, math.floor(fa * 0.7))
+            line(ox1, oy1, ox2, oy2, math.max(1, 1.4 * s), fc, fa)
+        end
+    end
+
+    if kind == 'weakspot' then
+        -- v2实测：四瓣菱形收尖黄叉 #E2BA54（1080p ~24×21px，中心留空 ~5×5px，连击续命 0.36s 内缩淡出）
+        local ycol = { 226, 186, 84 }
+        local shrink = k < 0.20 and (0.94 + 0.06 * (k / 0.20)) or math.max(0.55, 1 - 0.45 * ((k - 0.20) / 0.80))
+        local r_in = 3.6 * s * shrink
+        local r_mid = 8.4 * s * shrink
+        local r_out = 13.8 * s * shrink
+        local half_w = 1.95 * s * shrink
+        local tip_w = 0.42 * s * shrink
+        local d = 0.70710678
+        for _, sx in ipairs({ -1, 1 }) do
+            for _, sy in ipairs({ -1, 1 }) do
+                local ux, uy = sx * d, sy * d
+                local px, py = -uy, ux
+                -- Subtle dark B5 outline triangle behind each diamond petal
+                local ol_m = half_w + 0.9 * s
+                M3.triangle(cx + ux * (r_in - 0.7 * s), cy + uy * (r_in - 0.7 * s),
+                    cx + ux * r_mid + px * ol_m, cy + uy * r_mid + py * ol_m,
+                    cx + ux * (r_out + 0.9 * s), cy + uy * (r_out + 0.9 * s), dark, oa)
+                M3.triangle(cx + ux * (r_in - 0.7 * s), cy + uy * (r_in - 0.7 * s),
+                    cx + ux * r_mid - px * ol_m, cy + uy * r_mid - py * ol_m,
+                    cx + ux * (r_out + 0.9 * s), cy + uy * (r_out + 0.9 * s), dark, oa)
+                -- Crisp golden tapered diamond petal (2 triangles per petal, empty center)
+                local tx1, ty1 = cx + ux * r_in, cy + uy * r_in
+                local mx1, my1 = cx + ux * r_mid + px * half_w, cy + uy * r_mid + py * half_w
+                local mx2, my2 = cx + ux * r_mid - px * half_w, cy + uy * r_mid - py * half_w
+                local ox1, oy1 = cx + ux * r_out + px * tip_w, cy + uy * r_out + py * tip_w
+                local ox2, oy2 = cx + ux * r_out - px * tip_w, cy + uy * r_out - py * tip_w
+                M3.triangle(tx1, ty1, mx1, my1, ox1, oy1, ycol, alpha)
+                M3.triangle(tx1, ty1, mx2, my2, ox2, oy2, ycol, alpha)
+            end
+        end
+        return
+    end
 
     local inner, len, th, c
     if kind == 'kill' then
         inner = (6 + 7 * ease) * s
-        len = 10 * s
-        th = math.max(1.5, 2.2 * s)
-        c = { 208, 48, 38 }
+        len = 13 * s
+        th = math.max(2.5, 3.6 * s)
+        c = { 195, 56, 72 } -- #C33848
+    elseif kind == 'head' then
+        inner = (5.5 + 4 * ease) * s
+        len = 11.5 * s
+        th = math.max(1.8, 2.5 * s)
+        c = { 223, 67, 61 } -- #DF433D
     elseif kind == 'armor' then
         inner = (5 + 3 * ease) * s
-        len = 7 * s
-        th = math.max(1.2, 1.8 * s)
-        c = { 242, 142, 23 }
+        len = 7.5 * s
+        th = math.max(1.2, 1.9 * s)
+        c = { 115, 175, 173 } -- #73AFAD
     else
-        inner = (5 + 2 * ease) * s
-        len = 6.5 * s
-        th = math.max(1, 1.6 * s)
-        c = { 255, 255, 255 }
+        inner = (4.5 + 2.5 * ease) * s
+        len = 8.5 * s
+        th = math.max(1.2, 1.9 * s)
+        c = { 185, 60, 76 } -- #B93C4C
     end
 
     local d = 0.70710678
@@ -1898,18 +1963,32 @@ local function hitmarker(state)
             local y1 = cy + sy * inner * d
             local x2 = cx + sx * (inner + len) * d
             local y2 = cy + sy * (inner + len) * d
+            -- B5: 1px dark backing outline prevents washout on flash/bright snow/sand
+            line(x1, y1, x2, y2, th + 2 * s, dark, oa)
             line(x1, y1, x2, y2, th, c, alpha)
+        end
+    end
+
+    if kind == 'kill' then
+        -- 2 inner small orange horizontal ticks echoing TD2 kill X
+        local ty = cy
+        for _, sx in ipairs({ -1, 1 }) do
+            line(cx + sx * 4.5 * s, ty, cx + sx * 8.5 * s, ty, math.max(1, 1.4 * s), { 233, 130, 49 }, alpha)
         end
     end
 
     if kind == 'armor' or (kind == 'kill' and hm.armor) then
         local r = (18 + 3 * ease) * s
         local px, py
+        local ac = kind == 'kill' and { 226, 138, 43 } or { 115, 175, 173 }
         for step = 0, 5 do
             local ang = 0.25 + step * 0.20
             local nx = cx + math.cos(ang) * r
             local ny = cy + math.sin(ang) * r
-            if px then line(px, py, nx, ny, math.max(1, 1.8 * s), { 242, 142, 23 }, alpha) end
+            if px then
+                line(px, py, nx, ny, math.max(1.5, 2.8 * s), dark, oa)
+                line(px, py, nx, ny, math.max(1, 1.8 * s), ac, alpha)
+            end
             px, py = nx, ny
         end
     end
@@ -1998,6 +2077,67 @@ function M3.waist_label_same(state, g)
         tostring(CFG.ui_lang or 'bi'), wm_sig, hf, near_sig, strat_sig .. '#' .. buff_sig)
 end
 
+function M3.arc_draw(state, g)
+    if CFG.throw_arc == false or state.settled == false or not M3.arc then return end
+    local Arc = M3.arc
+    local strikes = state.strikes
+    local arc_data = state.throw_arc
+    if not strikes and not arc_data and state.in_mission and not state.ui_open then
+        local sr = rawget(_G, 'stingray') or rawget(_G, 's3d')
+        local av = state.avatar_unit
+        if sr and av and state.position and state.forward then
+            local kind = Arc.detect_throw_kind(sr, av)
+            if kind then
+                local boost = Arc.armor_boost(state.armor_id, state.throw_boost)
+                local lp = Arc.launch_params(kind, state.position, state.forward, state.velocity, boost)
+                if lp then
+                    local ar = S.aim_raw
+                    local ah = (type(ar) == 'table' and ar.camera_hit == true) and (ar.impact or ar.camera_point) or nil
+                    arc_data = Arc.sample_arc(lp.origin, lp.velocity, kind, ah, state.position.z, 110)
+                end
+            end
+        end
+    end
+    if not strikes and not arc_data then return end
+
+    local s = g and g.s or M3.s or 1
+    local obs = {}
+    if g then
+        local top_y = g.mode and (g.y - 38 * s) or g.y
+        obs[#obs + 1] = { x = g.x, y = top_y, w = g.total_w, h = g.bottom - top_y }
+        if state.caption and state.caption.alpha and state.caption.alpha > 0.01 then
+            local cw = math.max(g.total_w, 340 * s)
+            obs[#obs + 1] = { x = g.x + g.total_w - cw, y = g.bottom + 4 * s, w = cw, h = 58 * s }
+        end
+    end
+
+    local proj = state.project_fn or (function(x, y, z)
+        local cam, sr2 = M.get_camera()
+        if not cam then return nil end
+        return M.project_pos(cam, sr2, x, y, z)
+    end)
+    local ctx = {
+        line = line,
+        rect = rect,
+        glyph = Waist.glyph,
+        label = function(str, lx, ly, sz, c, a, align, mw)
+            text(str, lx, ly, mw and fit_size(str, sz, mw, sz) or sz, c, a, align)
+        end,
+        caution_img = function(cx, cy, cw, ch, c, a)
+            Materials.paint('td2_caution', cx, cy, cw, ch, c, a)
+        end,
+        project = proj,
+        s = s,
+        lang = CFG.ui_lang or 'bi',
+    }
+    if strikes then
+        M3.guard.run('arc_strikes', Arc.draw_strikes, ctx, strikes, obs)
+    end
+    if arc_data then
+        M3.guard.run('arc_throw', Arc.draw_throw, ctx, arc_data, obs)
+    end
+end
+
 function M3.hud(state)
     if not M3.canvas or M3.failed then return end
     local base = M3.canvas
@@ -2033,6 +2173,16 @@ function M3.hud(state)
         top:begin()
         Hologram.draw(state, g)
         Hologram.draw_warning(state, g)
+        if M3.pulse and M3.pulse.draw then
+            M3.pulse.draw(state, g, state.project_fn or (function(x, y, z)
+                local cam, sr2 = M.get_camera()
+                if not cam then return nil end
+                return M.project_pos(cam, sr2, x, y, z)
+            end))
+        end
+        if M3.arc_draw then
+            M3.arc_draw(state, g)
+        end
         comms_subtitle(state, g)
         draw_combat(state)
         target:finish()
@@ -2497,7 +2647,7 @@ local ENEMY_SEM_ZH = {
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.7.1', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.0', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -2585,6 +2735,9 @@ local OPT = {
         comms_subtitles = 'division_hud.comms_subtitles',
         hitmarker = 'division_hud.hitmarker',
         warn_badge = 'division_hud.warn_badge',
+        pulse_scan = 'division_hud.pulse_scan',
+        pulse_alpha = 'division_hud.pulse_alpha',
+        throw_arc = 'division_hud.throw_arc',
         landmarks = 'division_hud.landmarks',
         landmark_range = 'division_hud.landmark_range',
         reduce_motion = 'division_hud.reduce_motion',
@@ -2842,6 +2995,15 @@ local function register_settings()
     reg('warn_badge', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Warning Badge' or '警告角标',
         description=EN_MENU and 'Show TD2 dark-red warning badge for jammer, cognitive disruptor, denied calls, and critical HP.' or '在干扰塔/认知干扰器/访问被拒/濒危时显示 TD2 暗红白叉警告角标。' })
+    reg('pulse_scan', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Pulse Scan & Threat Banner' or '脉冲扫描与威胁横幅',
+        description=EN_MENU and 'Show muted dark-orange pulse wave, enemy markers (max 8), and threat count banner above the waist bar.' or '在腰挂顶栏上方显示低饱和暗橙脉冲波、敌方小角标（上限8）与威胁计数横幅。' })
+    reg('pulse_alpha', { type='slider', min=0, max=1, step=0.05, default=1.0, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Pulse Opacity' or '脉冲透明度',
+        description=EN_MENU and 'Adjust opacity multiplier for pulse wave, markers, and threat banner (0 = hidden).' or '调节脉冲波、角标和威胁横幅透明度（0=隐藏）。' })
+    reg('throw_arc', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Throw Arc & Strikes (Est.)' or '投掷抛物线与打击预测（估算）',
+        description=EN_MENU and 'Basic non-bounce throw arc estimate (for reference only) and D.strikes() landing markers.' or '基础无弹跳投掷抛物线估算（仅供参考）与 D.strikes() 落点/飞鹰航线预测。' })
     reg('voice_mode', { type='choice', choices=EN_MENU and {'Off','SFX Only','TD2 ISAC'} or {'关闭','仅提示音','全境2 ISAC'}, default=3, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Voice Mode' or '语音模式',
         description=EN_MENU and 'Select muted, SFX only, or full TD2 ISAC tactical voice playback (requires MDL3.audio).' or '选择关闭、仅播放短提示音，或启用全境封锁2原声 ISAC 场景语音。' })
@@ -3113,6 +3275,8 @@ local function register_settings()
                 CFG.easter_freq=easter_freq_choice(v,CFG.easter_freq or 'low')
             elseif key=='edge_strength' then
                 CFG[key]=math.max(0,math.min(1,tonumber(v) or 0.65))
+            elseif key=='pulse_alpha' then
+                CFG[key]=math.max(0,math.min(1,tonumber(v) or 1.0))
             elseif key=='landmark_range' then
                 CFG[key]=math.max(15,math.min(60,tonumber(v) or 38))
             else
@@ -3133,7 +3297,7 @@ local function register_settings()
     end
     for _,key in ipairs({'ui_lang','immersive','edge_strength','voice_mode','voice_volume','cue_volume',
         'manny_easter','manny_chatter','radio_ext','easter_banter','easter_freq',
-        'jammer_alert','comms_subtitles','hitmarker','warn_badge',
+        'jammer_alert','comms_subtitles','hitmarker','warn_badge','pulse_scan','pulse_alpha','throw_arc',
         'signal_loss','landmarks','landmark_range','reduce_motion','double_time','anchor_assist'}) do bind_terminal(key) end
     watch('latency_pos', function(v)
         if CFG.latency then CFG.latency.pos = latency_pos_choice(v, CFG.latency.pos or 'safe') end
@@ -3652,6 +3816,31 @@ function M.refresh_ammo()
     --   它们的 refills 正好是 4 次，会被 max==4 误判成补给背包 —— 必须排除。
     S.backpack = (kind == nil and bp and tonumber(bp.max) == 4 and not awm_pack
         and ptype ~= 'guard_dog') and bp or nil
+    -- Slice 3 (v2): expose all 9+ real D.backpacks() types for the top 20-seg white rail.
+    -- Strictly hide when absent or 'other'.
+    if bp and ptype ~= nil and ptype ~= 'other' then
+        local valid_types = {
+            deposit = true, shield = true, directional_shield = true,
+            jump_pack = true, hover_pack = true, recharge = true,
+            health = true, warp_pack = true, guard_dog = true, explosive = true,
+        }
+        if valid_types[ptype] then
+            local fill = tonumber(bp.fill)
+            if fill == nil then
+                local c, m = tonumber(bp.count), tonumber(bp.max)
+                if c and m and m > 0 then fill = c / m end
+            end
+            local recharging = (type(bp.shield) == 'table' and bp.shield.recharging == true)
+                or (bp.cooling == true) or (bp.ready == false and bp.in_use ~= true)
+            S.pack_bar = (fill ~= nil) and {
+                type = ptype, fill = fill, low = bp.low == true, recharging = recharging,
+            } or nil
+        else
+            S.pack_bar = nil
+        end
+    else
+        S.pack_bar = nil
+    end
 
     -- [HD2Data] 手雷 / 针剂数量
     S.grenades = tonumber(p.grenades)
@@ -4649,13 +4838,39 @@ local function on_damaged(e)
     end
 
     if mine then
-        S.hitm = { kind = 'hit', t0 = S.now }
+        local z_head, z_weak, z_armor = false, false, false
+        if type(e.zones) == 'table' then
+            for zi = 1, #e.zones do
+                local z = e.zones[zi]
+                if type(z) == 'table' and (tonumber(z.damage) or 0) > 0 then
+                    local zn = tostring(z.name or ''):lower()
+                    if zn == 'head' then
+                        z_head = true
+                    elseif z.destroyed == true or zn:find('weak', 1, true) or zn:find('vent', 1, true) or zn:find('sack', 1, true) or zn:find('eye', 1, true) or zn:find('heatsink', 1, true) then
+                        z_weak = true
+                    else
+                        z_armor = true
+                    end
+                end
+            end
+        end
+        local cur_hm = S.hitm
+        local cur_age = cur_hm and ((S.now or 0) - (cur_hm.t0 or -99)) or 99
+        local new_kind = z_head and 'head' or (z_weak and 'weakspot' or (z_armor and 'armor' or 'hit'))
+        local prio_map = { hit = 1, armor = 2, weakspot = 3, head = 4, kill = 5 }
+        if not cur_hm or cur_age >= 0.22 or (prio_map[new_kind] or 1) >= (prio_map[cur_hm.kind] or 0) then
+            S.hitm = { kind = new_kind, t0 = S.now }
+        end
+        pcall(Cue.play_hit_sfx, new_kind, S.now)
+        S.last_dmg_tier = z_head and 4 or ((z_weak or dmg >= (DC.big or 150)) and 3 or (z_armor and 2 or 1))
     end
 
     S.dmg = S.dmg or {}
     local cap = DC.max or 24
     local key = e.entity_id or 0
     local merge = DC.merge or 0
+    local tier = S.last_dmg_tier or 1
+    S.last_dmg_tier = nil
     local found
     if merge > 0 then
         for i = 1, #S.dmg do
@@ -4667,9 +4882,10 @@ local function on_damaged(e)
         found.d = found.d + dmg
         found.pop_t = S.now
         found.x, found.y, found.z = px, py, pz
+        if tier > (found.tier or 1) then found.tier = tier end
     else
         if #S.dmg >= cap then table.remove(S.dmg, 1) end
-        S.dmg[#S.dmg + 1] = { key = key, x = px, y = py, z = pz, d = dmg, t0 = S.now, pop_t = S.now }
+        S.dmg[#S.dmg + 1] = { key = key, x = px, y = py, z = pz, d = dmg, t0 = S.now, pop_t = S.now, tier = tier }
     end
 end
 
@@ -4701,7 +4917,8 @@ local function on_died(e)
     local eid = e.entity_id
     if not (eid and (S.hitm_killed[eid] or -99) > (S.now or 0) - 3) then
         if eid then S.hitm_killed[eid] = S.now or 0 end
-        S.hitm = { kind = 'kill', t0 = S.now, armor = (S.hitm and S.hitm.kind == 'armor' and (S.now - S.hitm.t0) < 0.35) }
+        S.hitm = { kind = 'kill', t0 = S.now, armor = (S.hitm and (S.hitm.kind == 'armor' or S.hitm.kind == 'weakspot') and (S.now - S.hitm.t0) < 0.35) }
+        pcall(Cue.play_hit_sfx, 'kill', S.now)
     end
     local dmg = 0
     if e.entity_id and S.hp_seen and S.hp_seen[e.entity_id] then
@@ -6212,8 +6429,9 @@ local function on_kill_attributed(e)
     local eid = type(victim) == 'table' and victim.id or victim
     if eid and (S.hitm_killed[eid] or -99) > now - 3 then return end
     if eid then S.hitm_killed[eid] = now end
-    local armor = (S.hitm and S.hitm.kind == 'armor' and (now - S.hitm.t0) < 0.35)
+    local armor = (S.hitm and (S.hitm.kind == 'armor' or S.hitm.kind == 'weakspot') and (now - S.hitm.t0) < 0.35)
     S.hitm = { kind = 'kill', t0 = now, armor = armor }
+    pcall(Cue.play_hit_sfx, 'kill', now)
     if type(victim) == 'table' then
         local nm = tostring(victim.name or victim.semantic_id or ''):lower()
         local max_hp = tonumber(victim.max_hp or victim.health_max or 0) or 0
@@ -6232,8 +6450,23 @@ local function on_zone_damaged(e)
     if not e.local_attacker then return end
     local now = S.now or 0
     pcall(Cue.on_zone_damaged, e, now)
-    if S.hitm and S.hitm.kind == 'kill' and (now - S.hitm.t0) < 0.24 then return end
-    S.hitm = { kind = 'armor', t0 = now }
+    if S.hitm and (S.hitm.kind == 'kill' or S.hitm.kind == 'head') and (now - S.hitm.t0) < 0.24 then return end
+    local has_head, has_weak = false, false
+    if type(e.zones) == 'table' then
+        for zi = 1, #e.zones do
+            local z = e.zones[zi]
+            if type(z) == 'table' then
+                local zn = tostring(z.name or ''):lower()
+                if zn == 'head' and (tonumber(z.damage) or 0) > 0 then has_head = true
+                elseif z.destroyed == true or zn ~= '' then has_weak = true end
+            end
+        end
+    else
+        has_weak = true
+    end
+    local hk = has_head and 'head' or (has_weak and 'weakspot' or 'armor')
+    S.hitm = { kind = hk, t0 = now }
+    pcall(Cue.play_hit_sfx, hk, now)
 end
 
 -- [HD2Data] 战备呼叫事件：用来区分"空投进场/落地动画"阶段（官方这时图标还是彩色的）
@@ -6431,7 +6664,15 @@ local HUD_STATE = {}
 -- [0.15.23] 伤害数字列表复用：避免每帧新建数组和元素表。
 local DMG_OUT = {}
 -- TD2 分级跳字色板：常规纯白 / 重创亮橙 / 致命绯红（零每帧分配）
-local DMG_COL = { { 248, 248, 246 }, { 242, 142, 23 }, { 255, 86, 70 } }
+-- 4-color TD2 damage column palette:
+--   [1] white #F4F4F2 (normal) / [2] cyan #73AFAD (armor/zone)
+--   [3] orange #E28A2B (high dmg/weakspot break) / [4] deep red #DF433D (headshot/kill)
+local DMG_COL = {
+    { 244, 244, 242 },
+    { 115, 175, 173 },
+    { 226, 138, 43 },
+    { 223, 67, 61 },
+}
 local DMG_NUM = { n = 0 }
 local function dmg_text(v)
     local s = DMG_NUM[v]
@@ -6451,45 +6692,84 @@ local function build_damage()
         for i = #DMG_OUT, 1, -1 do DMG_OUT[i] = nil end
         return nil
     end
+    local layout = DC.layout or 'column'
+    local life = DC.life or 1.05
+    local rise = DC.rise or 32
+    local base = DC.size or 22
+    local big_sz = DC.big_size or 27
+    local now = S.now or 0
+    local n = 0
+
+    if layout == 'column' then
+        local ax = tonumber(S.ret_sx) or tonumber(S.cross_sx) or tonumber(S.cross_x) or ((RenderM3 and RenderM3.sw or 1920) * 0.5)
+        local ay = tonumber(S.ret_sy) or tonumber(S.cross_sy) or tonumber(S.cross_y) or ((RenderM3 and RenderM3.sh or 1080) * 0.5)
+        local s = (RenderM3 and RenderM3.s) or 1
+        local sw = (RenderM3 and RenderM3.sw) or 1920
+        local sh = (RenderM3 and RenderM3.sh) or 1080
+        local col_max = math.max(1, math.min(10, tonumber(DC.col_max) or 9))
+        local col_x = math.min(sw - 90 * s, ax + (tonumber(DC.col_x) or 178) * s)
+        -- damage() interprets y from bottom-left (yt = sh - y - size)
+        local base_y = (sh - ay) + (tonumber(DC.col_y) or 18) * s
+        -- Prune expired entries in place
+        for i = #S.dmg, 1, -1 do
+            if now - S.dmg[i].t0 > life then table.remove(S.dmg, i) end
+        end
+        local start_i = math.max(1, #S.dmg - col_max + 1)
+        for i = #S.dmg, start_i, -1 do
+            local f = S.dmg[i]
+            local age = now - f.t0
+            local p_age = math.max(0, math.min(1, age / life))
+            local pop_age = now - (f.pop_t or f.t0)
+            local pop = 1 + 0.25 * math.max(0, 1 - pop_age * 7)
+            local tier = f.tier or (f.kill and 4 or ((f.d >= (DC.big or 150)) and 3 or 1))
+            local sz = math.floor((((tier >= 3) and big_sz or base) * pop) + 0.5)
+            n = n + 1
+            local o = DMG_OUT[n]
+            if not o then o = {}; DMG_OUT[n] = o end
+            local row = n - 1
+            o.x = col_x
+            o.y = base_y + row * (base + 5 * s) + rise * p_age
+            o.a = math.floor(255 * (1 - p_age * p_age))
+            o.s = sz
+            o.t = dmg_text(math.floor(f.d + 0.5))
+            o.c = DMG_COL[tier] or DMG_COL[1]
+            o.glyph = true
+        end
+        for i = #DMG_OUT, n + 1, -1 do DMG_OUT[i] = nil end
+        return n > 0 and DMG_OUT or nil
+    end
+
     local cam, sr2 = M.get_camera()
     if not cam then
         for i = #DMG_OUT, 1, -1 do DMG_OUT[i] = nil end
         return nil
     end
-    local life = DC.life or 1.2
-    local rise = DC.rise or 46
-    local base = DC.size or 17
-    local n = 0
     local stack_count = {}
     for i = #S.dmg, 1, -1 do
         local f = S.dmg[i]
-        local age = (S.now or 0) - f.t0
+        local age = now - f.t0
         if age > life then
             table.remove(S.dmg, i)
         else
             local sx, sy = M.project_pos(cam, sr2, f.x, f.y, f.z)
-            if (S.dmgp_dbg or 0) < 6 then
-                S.dmgp_dbg = (S.dmgp_dbg or 0) + 1
-                log(string.format('dmgproj: in=%s,%s,%s out=%s,%s', tostring(f.x), tostring(f.y), tostring(f.z), tostring(sx), tostring(sy)))
-            end
             if sx then
                 local p_age = age / life
-                local popAge = (S.now or 0) - (f.pop_t or f.t0)
-                local pop = 1 + 0.36 * math.max(0, 1 - popAge * 8)
-                local big = f.d >= (DC.big or 150)
+                local popAge = now - (f.pop_t or f.t0)
+                local pop = 1 + 0.25 * math.max(0, 1 - popAge * 7)
+                local tier = f.tier or (f.kill and 4 or ((f.d >= (DC.big or 150)) and 3 or 1))
                 local ek = f.key or 0
                 local slot_i = stack_count[ek] or 0
                 stack_count[ek] = slot_i + 1
                 n = n + 1
                 local o = DMG_OUT[n]
                 if not o then o = {}; DMG_OUT[n] = o end
-                local sz = math.floor(((f.kill and (DC.big_size or 21) or (big and (DC.big_size or 20) or base)) * pop) + 0.5)
+                local sz = math.floor((((tier >= 3) and big_sz or base) * pop) + 0.5)
                 o.x = sx + (DC.dx or 10)
                 o.y = sy + rise * p_age + slot_i * (sz + 3)
                 o.a = math.floor(255 * (1 - p_age * p_age))
                 o.s = sz
                 o.t = dmg_text(math.floor(f.d + 0.5))
-                o.c = f.kill and DMG_COL[3] or (big and DMG_COL[2] or DMG_COL[1])
+                o.c = DMG_COL[tier] or DMG_COL[1]
                 o.glyph = true
             end
         end
@@ -6552,6 +6832,9 @@ local function draw()
     ST.ammo_type = S.ammo_type
     ST.heat      = S.heat
     ST.backpack  = S.backpack
+    ST.pack_bar  = S.pack_bar
+    ST.strikes   = S.strikes
+    ST.avatar_unit = S.player and S.player.unit or nil
     ST.ammo_fed  = S.ammo_fed
     ST.ammo_fed_kind = S.ammo_fed_kind
     ST.backpack_ammo = S.backpack_ammo
@@ -7758,9 +8041,20 @@ local function tick(dt)
                 end
             end
         end
-        if CFG.squad and CFG.squad.enabled ~= false and type(d0.backpacks) == 'function' then
+        if type(d0.backpacks) == 'function' then
             local okb, bp = pcall(d0.backpacks)
             if okb and type(bp) == 'table' then S.backpacks = bp end
+        end
+        if S.in_mission and S.landed and not S.ui_open and M3.pulse and M3.pulse.poll then
+            local pp = S.player
+            local pos = type(pp) == 'table' and pp.position or nil
+            M3.guard.run('pulse_poll', M3.pulse.poll, d0, pos, S.now, false)
+        end
+        if S.in_mission and S.landed and not S.ui_open and CFG.throw_arc ~= false and type(d0.strikes) == 'function' then
+            local oks, stk = pcall(d0.strikes)
+            if oks and type(stk) == 'table' then S.strikes = stk else S.strikes = nil end
+        else
+            S.strikes = nil
         end
         refresh_stratagems()
 

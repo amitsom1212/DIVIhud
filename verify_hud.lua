@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.7.1' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.0' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -734,7 +734,7 @@ do
     S.now=P.cache.active.start+0.40
     hud.draw()
     assert(find(R.canvas_top,'text','逃生舱'),'full game draw has no landmark label')
-    assert(uploaded['mods/local/division_hud/sfx']==9 and uploaded['mods/local/division_hud/vo']==nil)
+    assert(uploaded['mods/local/division_hud/sfx']==13 and uploaded['mods/local/division_hud/vo']==nil)
     assert(#played>=1 and played[1].ns=='mods/local/division_hud/sfx')
     callbacks['division_hud.voice_mode'](1) -- off -> release both
     assert((released['mods/local/division_hud/sfx'] or 0)>=1)
@@ -956,8 +956,8 @@ do
     Q.update(base_st(10.0))
     assert(pools[NS_SFX].sfx == 2 and pools[NS_VO].vo == 2 and pools[NS_MANNY].manny == 1)
     assert(pools[NS_VO_EXT].vo == 1 and pools[NS_RADIO_EXT].radio == 1 and pools[NS_EASTER].easter == 1)
-    assert(uploaded[NS_SFX] == 9 and uploaded[NS_VO] == 55 and uploaded[NS_MANNY] == 15)
-    assert(uploaded[NS_VO_EXT] == 32 and uploaded[NS_RADIO_EXT] == 34 and uploaded[NS_EASTER] == 32)
+    assert(uploaded[NS_SFX] == 13 and uploaded[NS_VO] == 55 and uploaded[NS_MANNY] == 15)
+    assert(uploaded[NS_VO_EXT] == 34 and uploaded[NS_RADIO_EXT] == 34 and uploaded[NS_EASTER] == 32)
     assert(keys_of() == 'sfx_tx_start')
     info_state[played[1].h] = 'ended'
     Q.tick_queue(10.10)
@@ -1516,7 +1516,7 @@ do
     -- E. Hitmarker (kill_attributed + entity_zone_damaged dedup) & draw
     hud.state.in_mission, hud.state.ui_open, hud.state.now = true, false, 4.0
     hud.zone_damaged({ local_attacker = true })
-    assert(hud.state.hitm and hud.state.hitm.kind == 'armor')
+    assert(hud.state.hitm and hud.state.hitm.kind == 'weakspot')
     hud.kill_attributed({ local_killer = true, enemy = true, victim = { id = 888 } })
     assert(hud.state.hitm.kind == 'kill' and hud.state.hitm.armor)
     hud.zone_damaged({ local_attacker = true }) -- must not overwrite kill flash during 0.24s
@@ -1526,9 +1526,9 @@ do
     render(4.05)
     local red_lines = 0
     for _, d in ipairs(R.canvas_top.draws) do
-        if d.kind == 'line' and d.color and d.color[1] == 208 and d.color[2] == 48 then red_lines = red_lines + 1 end
+        if d.kind == 'line' and d.color and d.color[1] == 195 and d.color[2] == 56 and d.color[3] == 72 then red_lines = red_lines + 1 end
     end
-    assert(red_lines == 4, 'expected 4 kill red-X strokes, got ' .. red_lines)
+    assert(red_lines == 8, 'expected 8 kill #C33848 strokes (4 X + 4 flash), got ' .. red_lines)
 
     -- F. squad_cover exact vanilla black-mask alignment invariant
     C.squad.enabled = true
@@ -1870,20 +1870,201 @@ do
     R.reset()
 end
 
--- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.6.0 TD2 features.
+-- Slice 2 (v2): 5-level TD2 hitmarker (including 8-tri diamond weakspot yellow X #E2BA54) + 4-color right damage column
+do
+    R.reset(); R.begin(1920)
+    screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
+    local base_s2 = { now = 30.0, avatar = 88, weapon = 1, valid_hp = true, health = 0.9,
+        rounds = 30, capacity = 30, mags = 4, grenades = 2, stims = 4, stratagems = {},
+        cross_x = 960, cross_y = 540, ret_x = 960, ret_y = 540, ret_on = true }
+    -- weakspot diamond yellow X (#E2BA54) -> 16 triangles (8 outline + 8 yellow petals)
+    base_s2.hitm = { kind = 'weakspot', t0 = 29.95 }
+    R.dirty = true; R.hud(base_s2)
+    local tri_n, y_tri = 0, 0
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'triangle' then
+            tri_n = tri_n + 1
+            if d.color and d.color[1] == 226 and d.color[2] == 186 and d.color[3] == 84 then y_tri = y_tri + 1 end
+        end
+    end
+    assert(tri_n == 16 and y_tri == 8, string.format('weakspot diamond expected 16 tris (8 yellow), got %d (%d)', tri_n, y_tri))
+    -- kill thick red X (#C33848) + head (#DF433D) + armor (#73AFAD) + hit (#B93C4C)
+    for _, spec in ipairs({
+        { 'kill', 195, 56, 72 },
+        { 'head', 223, 67, 61 },
+        { 'armor', 115, 175, 173 },
+        { 'hit', 185, 60, 76 },
+    }) do
+        base_s2.hitm = { kind = spec[1], t0 = 29.95 }
+        R.hud(base_s2)
+        local found_col = false
+        for _, d in ipairs(R.canvas_top.draws) do
+            if d.kind == 'line' and d.color and d.color[1] == spec[2] and d.color[2] == spec[3] and d.color[3] == spec[4] then
+                found_col = true; break
+            end
+        end
+        assert(found_col, 'hitmarker missing expected TD2 color for ' .. spec[1])
+    end
+    -- 4-color right damage column test via draw state
+    local dmg_list = {
+        { t = '42', x = 1138, y = 558, c = { 244, 244, 242 }, a = 250, s = 22, glyph = true },
+        { t = '118', x = 1138, y = 584, c = { 115, 175, 173 }, a = 250, s = 22, glyph = true },
+        { t = '340', x = 1138, y = 610, c = { 226, 138, 43 }, a = 250, s = 27, glyph = true },
+        { t = '920', x = 1138, y = 636, c = { 223, 67, 61 }, a = 250, s = 27, glyph = true },
+    }
+    base_s2.damage = dmg_list
+    base_s2.hitm = nil
+    R.hud(base_s2)
+    assert(C.damage.layout == 'column', 'default damage layout must be column')
+    R.reset()
+end
+
+-- Slice 3 (v2): all-type backpack 20-seg top white rail + dark-orange pulse scan + threat banner
+do
+    R.reset(); R.begin(1920)
+    screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
+    local bp_s = { now = 40.0, avatar = 91, weapon = 1, valid_hp = true, health = 0.85,
+        rounds = 30, capacity = 30, mags = 4, grenades = 2, stims = 4, stratagems = {} }
+    -- No backpack hides rail and reclaims top_pad
+    R.dirty = true; R.hud(bp_s)
+    assert(not R.LAY.pack)
+    -- Valid backpack types show 20-segment top white rail
+    for _, btype in ipairs({ 'deposit', 'shield', 'directional_shield', 'jump_pack', 'hover_pack',
+        'recharge', 'health', 'warp_pack', 'guard_dog', 'explosive' }) do
+        bp_s.now = bp_s.now + 0.05
+        bp_s.pack_bar = { type = btype, fill = 0.65, low = false, recharging = false }
+        R.dirty = true; R.hud(bp_s)
+        assert(R.LAY.pack, 'top rail must show for backpack type ' .. btype)
+    end
+    -- Pulse scan wave (alpha <= 36), enemy markers capped at 8, and #AB4C4B threat banner EN/ZH
+    local P3 = hud.pulse
+    assert(P3, 'pulse module must be exposed')
+    P3.reset()
+    local ents = {}
+    for i = 1, 14 do ents[i] = { x = i * 2, y = 10, z = 0, t = 41.0 } end
+    bp_s.now = 41.35
+    bp_s.pulse_wave_t0 = 41.0
+    bp_s.pulse_banner_t0 = 41.0
+    bp_s.pulse_count = 9
+    bp_s.pulse_entities = ents
+    bp_s.project_fn = function(x) return 400 + x * 20, 320 end
+    C.ui_lang = 'en'
+    assert(P3.banner_text(9, 'en') == '09 THREATS DETECTED')
+    assert(P3.banner_text(9, 'bi') == '侦测到 09 个威胁')
+    R.dirty = true; R.hud(bp_s)
+    local wave_a, mark_n, banner_ok = nil, 0, false
+    for _, d in ipairs(R.canvas_top.draws) do
+        if d.kind == 'image' and d.name:sub(-14) == 'td2_pulse_scan' then
+            wave_a = d.color and d.color[4] or 255
+        elseif d.kind == 'image' and d.name:sub(-15) == 'td2_detect_mark' then
+            mark_n = mark_n + 1
+        elseif d.kind == 'rect' and d.color and d.color[1] == 171 and d.color[2] == 76 and d.color[3] == 75 then
+            banner_ok = true
+        end
+    end
+    assert(wave_a and wave_a <= 36, 'pulse wave alpha must be <= 36, got ' .. tostring(wave_a))
+    assert(mark_n == 16, 'expected 8 markers (8 orange + 8 shadow = 16 draws), got ' .. mark_n)
+    assert(banner_ok, 'threat banner #AB4C4B rect missing')
+    -- Trigger cooldown check (>= 25s)
+    P3.reset()
+    assert(P3.trigger(100.0, 5, true) == true)
+    assert(P3.trigger(110.0, 6, true) == false)
+    assert(P3.trigger(126.0, 7, true) == true)
+    P3.reset()
+    R.reset()
+end
+
+-- Slice 4A (v2): 4-point pinhole basis, Liang-Barsky clip_line, non-bounce throw arc, D.strikes()
+do
+    local A = hud.arc
+    assert(A, 'arc module must be exposed')
+    -- 4-point basis exactness + near plane rejection
+    local calls_p = 0
+    local function proj_mock(x, y, z)
+        calls_p = calls_p + 1
+        local d = y + 5
+        if d <= 0 then return nil end
+        return 960 + x * 400 / d, 540 - (z - 1) * 400 / d, d
+    end
+    local b = A.make_basis({ x = 0, y = 0, z = 0 }, proj_mock)
+    assert(b and calls_p == 4, 'make_basis must call project_fn exactly 4 times')
+    local u, v, d = A.project_basis(b, 3, 10, 2)
+    assert(u and math.abs(u - (960 + 3 * 400 / 15)) < 1e-4)
+    assert(A.project_basis(b, 0, -4.8, 0) == nil, 'near plane depth <= 0.5 must return nil')
+    -- Liang-Barsky clipping: crossing center yields 2 segments; fully inside yields 0
+    local obs = { { x = 100, y = 100, w = 50, h = 50 } }
+    local segs = A.clip_line(0, 125, 250, 125, obs)
+    assert(#segs == 2 and segs[1].x2 <= 100.01 and segs[2].x1 >= 149.99)
+    assert(#A.clip_line(110, 110, 140, 140, obs) == 0)
+    -- Throw detection & velocity formula
+    local mock_sr = { Unit = { animation_get_variable = function(_, k) return k == 'weapon_selected' and 41 or nil end } }
+    assert(A.detect_throw_kind(mock_sr, 1) == 'grenade_throw')
+    local lp_n = A.launch_params('grenade_throw', { x = 0, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 0, z = 0 }, 1.0)
+    local lp_h = A.launch_params('heavy_grenade_throw', { x = 0, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 0, z = 0 }, 1.0)
+    local lp_b = A.launch_params('grenade_throw', { x = 0, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 0, z = 0 }, 1.3)
+    assert(math.abs(lp_n.speed - 22.4339) < 0.02, 'neutral normal speed mismatch: ' .. tostring(lp_n.speed))
+    assert(math.abs(lp_h.speed - 16.6277) < 0.02, 'neutral heavy speed mismatch: ' .. tostring(lp_h.speed))
+    assert(math.abs(lp_b.speed / lp_n.speed - 1.3) < 0.001, 'boost 1.3 ratio mismatch')
+    local arc_n = A.sample_arc(lp_n.origin, lp_n.velocity, 'grenade_throw', nil, 0, 110)
+    assert(arc_n and #arc_n.pts > 10 and arc_n.dist > 10)
+    -- Integrated draw via M3.hud verifies td2_caution low-alpha texture hook & obstacle clipping
+    R.reset(); R.begin(1920)
+    screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
+    local s4 = {
+        now = 50.0, avatar = 99, weapon = 1, valid_hp = true, health = 0.9, settled = true,
+        rounds = 30, capacity = 30, mags = 4, grenades = 2, stims = 4, stratagems = {},
+        throw_arc = arc_n,
+        strikes = {
+            { kind = 'barrage', danger = 12,
+              center = { x = 0, y = 14, z = 0 },
+              next = { { x = -2, y = 14 }, { x = 2, y = 15 } },
+              in_flight = { { x = 0, y = 14 } } },
+            { kind = 'eagle', shape = 'strafe',
+              from = { x = -8, y = 18, z = 0 }, to = { x = 8, y = 18, z = 0 }, width = 4 },
+        },
+        project_fn = function(x, y, z)
+            local dd = y + 6
+            if dd <= 0.5 then return nil end
+            return 960 + x * 420 / dd, 560 - (z - 1.2) * 420 / dd, dd
+        end,
+    }
+    C.throw_arc = true
+    R.dirty = true; R.hud(s4)
+    local has_caution, caution_a, has_throw_col = false, 0, false
+    for _, dr in ipairs(R.canvas_top.draws) do
+        if dr.kind == 'image' and dr.name:sub(-11) == 'td2_caution' then
+            has_caution = true
+            caution_a = math.max(caution_a, dr.color and dr.color[4] or 0)
+        elseif dr.kind == 'line' and dr.color and dr.color[1] == 251 and dr.color[2] == 235 and dr.color[3] == 225 then
+            has_throw_col = true
+        end
+    end
+    assert(has_throw_col, 'throw arc warm-white #FBEBE1 missing')
+    assert(has_caution and caution_a <= 55, 'td2_caution missing or alpha > 55: ' .. tostring(caution_a))
+    R.reset()
+end
+
+-- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.0 TD2 features.
 screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
 C.scale = 0.744
 C.hud_off_x, C.hud_off_y = 0, 0
 C.squad.enabled = true
 C.latency.enabled = true
 C.comms_subtitles, C.hitmarker, C.warn_badge = true, true, true
+C.pulse_scan, C.pulse_alpha, C.throw_arc = true, 1.0, true
 C.ret.enabled = true
 callbacks['division_hud.ui_lang'](font_profile == 'ofl' and 1 or 2)
+local p_arc_pts = {}
+for i = 0, 18 do
+    local t = i / 18
+    p_arc_pts[#p_arc_pts + 1] = { x = -1.2 - t * 3.8, y = 1.5 + t * 4.5, z = 1.1 + math.sin(t * math.pi) * 2.2 - t * 1.1 }
+end
 state = {
-    now = 10.0, avatar = 999, weapon = 1, valid_hp = true,
+    now = 10.0, avatar = 999, weapon = 1, valid_hp = true, settled = true,
     health = 0.86, health_hp = 129, health_max = 150,
     rounds = 11, capacity = 45, mags = 5, mags_max = 8, mode = 'mag',
     backpack = { count = 3, max = 4 },
+    pack_bar = { type = 'shield', fill = 0.78, low = false, recharging = true },
     grenades = 1, stims = 4,
     wm_mode = 'AUTO', wm_ammo = 'AP', wm_zero = '50m',
     cross_x = 960, cross_y = 540, ret_x = 960, ret_y = 540, ret_on = true,
@@ -1901,19 +2082,41 @@ state = {
     },
     place = { kind = 6, name = '防空导弹站', start = 9.40, x = 42, y = 0, z = 0 },
     in_jammer = true,
+    pulse_wave_t0 = 9.88,
+    pulse_banner_t0 = 9.45,
+    pulse_count = 9,
+    pulse_entities = {
+        { x = -4.2, y = 12, z = 0.6, t = 10.0 },
+        { x = -1.6, y = 14, z = 0.8, t = 10.0 },
+        { x = 2.4, y = 15, z = 0.5, t = 10.0 },
+        { x = 5.1, y = 16, z = 0.7, t = 10.0 },
+    },
+    throw_arc = { pts = p_arc_pts, land = p_arc_pts[#p_arc_pts], dist = 5.0 },
+    strikes = {
+        { kind = 'eagle', shape = 'strafe',
+          from = { x = -9, y = 19, z = 0 }, to = { x = 1, y = 17, z = 0 }, width = 4 },
+        { kind = 'barrage', danger = 6, center = { x = -4.5, y = 13, z = 0 },
+          next = { { x = -4.5, y = 13 } }, in_flight = { { x = -3.8, y = 13.5 } } },
+    },
+    project_fn = function(x, y, z)
+        local dd = y + 4
+        if dd <= 0.5 then return nil end
+        return 960 + x * 460 / dd, 560 - (z - 1.1) * 460 / dd, dd
+    end,
     caption = {
         key = 'ex_kn_taco', speaker = 'KEENER', active = true, alpha = 1, t = 1.15,
         en = "Mari's fish tacos really do hit the spot.",
         zh = '玛丽的鱼肉卷饼确实绝了。',
     },
-    hitm = { kind = 'kill', t0 = 10.23, armor = true },
+    hitm = { kind = 'weakspot', t0 = 10.22 },
     enemies = {
         { key = 2, name = '重装构筑泰坦', name_en = 'BILE TITAN', sx = 960, sy = 380, hp = 1480, max = 2200, frac = 1480 / 2200 },
     },
     damage = {
-        { t = '412', x = 1040, y = 600, c = { 242, 142, 23 }, a = 245, s = 22, glyph = true },
-        { t = '184', x = 1040, y = 574, c = { 248, 248, 246 }, a = 230, s = 18, glyph = true },
-        { t = '920', x = 1040, y = 548, c = { 255, 86, 70 }, a = 255, s = 24, glyph = true },
+        { t = '42', x = 1138, y = 606, c = { 244, 244, 242 }, a = 240, s = 22, glyph = true },
+        { t = '118', x = 1138, y = 632, c = { 115, 175, 173 }, a = 245, s = 22, glyph = true },
+        { t = '340', x = 1138, y = 658, c = { 226, 138, 43 }, a = 250, s = 26, glyph = true },
+        { t = '920', x = 1138, y = 684, c = { 223, 67, 61 }, a = 255, s = 27, glyph = true },
     },
     players = {
         { is_local = true, slot = 0, peer = 'me', name = 'ME', health = 129, health_max = 150 },

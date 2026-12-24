@@ -1,4 +1,4 @@
-"""Build Arsenal ZIPs for DIVIhud 2.7.1 (EN/BI toggle + pure-English public ZIP + MITNC-1.0)."""
+"""Build Arsenal ZIPs for DIVIhud 2.8.0 (v2 TD2 dynamic polish + MITNC-1.0)."""
 import argparse
 import hashlib
 import importlib.util
@@ -17,13 +17,13 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.7.1.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.7.1-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.0.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.0-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
 MOD = "mods/local/division_hud"
-VERSION = "2.7.1"
+VERSION = "2.8.0"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -151,7 +151,7 @@ def compile_source(metrics, rebuild_voice=False, font_profile="borda"):
         cue = cue.replace(marker, voice[filename].rstrip())
     assert main.count("-- @cue") == 1
     main = main.replace("-- @cue", cue)
-    for module in ("guard", "materials", "motion", "places", "hologram"):
+    for module in ("guard", "materials", "motion", "places", "hologram", "pulse", "arc"):
         marker = "-- @" + module
         assert main.count(marker) == 1
         main = main.replace(marker, (ROOT / "src" / (module + ".lua")).read_text(encoding="utf-8"))
@@ -204,26 +204,43 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     base = read_zip(BASE_ZIP)
     patched, gpu = merge(base, extension)
     manifest = json.loads(base["manifest.json"])
-    manifest["Version"] += 15
+    manifest["Version"] += 16
     mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
     if profile == "ofl":
         manifest["Name"] = f"DIVIhud {VERSION} Public (MDL3)"
         manifest["Description"] = (
             "TD2-styled tactical HUD overlay for Helldivers 2 (Public Edition, pure English default, "
             "switchable in-game to Bilingual EN+ZH or Chinese). Features sharp etched frosted glass plates, "
-            "15-segment 5|5|5 health bar, 5|5 squad overlay, stratagem ready pulses, enemy armor bars, "
-            "hitmarkers, safe lower mid-left latency placement, and a 6-namespace SHD Joint Tactical Channel "
-            "(177 TD2 voice/SFX clips, 168 captions, Shuffle Bag, idle banter, friendly-fire alerts). "
-            "Typeface: Rajdhani (SIL OFL 1.1). License: MITNC-1.0 (MIT + NO CLAUDE; third-party game assets "
-            "belong to Ubisoft/Massive and Arrowhead/SIE). Original HUD concept credited to @肥仔Aigo_Channel (Bilibili). "
+            "15-segment 5|5|5 health bar, 5|5 squad overlay, 5-level TD2 hitmarkers with diamond weakspot X, "
+            "4-color right damage column, 20-segment all-backpack top rail with restrained sweep, "
+            "dark-orange pulse scan and threat banner, non-bounce throw arc estimate and D.strikes() markers, "
+            "P0 fixed-rect/early-exit/circuit-breaker guards, and 6-namespace SHD Joint Tactical Channel "
+            "(183 TD2 voice/SFX clips, 170 captions). Typeface: Rajdhani (SIL OFL 1.1). License: MITNC-1.0 "
+            "(MIT + NO CLAUDE; third-party game assets belong to Ubisoft/Massive and Arrowhead/SIE). "
+            "Original HUD concept credited to @肥仔Aigo_Channel (Bilibili). "
             "Requires MDL3.6 3.6.0-dev.1 and HD2 Data Hub 0.7.5."
         )
         manifest["Options"][0]["Name"] = "DIVIhud Public"
         manifest["Options"][0]["Description"] = (
-            f"DIVIhud {VERSION} Public - Pure English Default / Rajdhani (SIL OFL 1.1) / 177 TD2 Audio Clips / MITNC-1.0"
+            f"DIVIhud {VERSION} Public - TD2 Dynamic Polish / Rajdhani (SIL OFL 1.1) / 183 TD2 Audio Clips / MITNC-1.0"
         )
         changelog_en = (
             f"# {VERSION} (DIVIhud Public)\n\n"
+            "- Slice 0 hotfixes: hard-disabled false-positive friendly-fire P0 voice alerts (`Cue.on_friendly_fire`) "
+            "pending upstream `victim.peer`; separated `carryablebombsting` (Stone Burner) from portable hellbomb (`s123`).\n"
+            "- Slice 1 P0 performance & robustness base: fixed-rect placeholders across 15-seg player HP and enemy cards "
+            "to avoid MDL3 ordered canvas rebuilds, quantized `same_pixels` early-exit for `canvas_waist`, "
+            "0.45s Q-mark prewarm + instant withdraw, module-level `pcall` circuit breaker (50ms / 6msx3), "
+            "1.2s respawn settle guard, 0.5s FOV cache, and 120<->30 Hz adaptive fx step.\n"
+            "- Slice 2 combat feedback: 5-level TD2 hitmarker (`kill` / `head` / diamond tapered yellow `weakspot` `#E2BA54` "
+            "/ `armor` / `hit`) with 4-way reticle flash, 1px dark outline, new TD2 hit/head/weakspot/kill SFX, "
+            "and right-aligned 4-color floating damage column (`white`/`#73AFAD`/`#E28A2B`/`#DF433D`).\n"
+            "- Slice 3 top rail & pulse: 20-segment white backpack rail supporting all valid `D.backpacks()` types "
+            "with restrained `etch_sweep` shimmer, dark-orange pulse scan (`alpha <= 36`), enemy markers (max 8), "
+            "`XX THREATS DETECTED` banner (`#AB4C4B`), and `sfx_pulse_scan` / `vx_scan` / `vx_hostiles` (183 clips / 170 captions).\n"
+            "- Slice 4A strikes & non-bounce throw arc estimate: 4-point pinhole basis, Liang-Barsky HUD obstacle clipping, "
+            "`D.strikes()` landing rings and Eagle flight paths, and basic non-bounce throw parabola estimate (for reference only).\n\n"
+            "# 2.7.1\n\n"
             "- Added in-game HUD / Subtitle Language switch (`ui_lang`: English / Bilingual EN+ZH / Chinese), "
             "defaulting to pure English in the Public Edition across subtitles, speaker tags, warning badges, "
             "POI discovery cards, weapon mode cards, enemy health bars, and MDL Settings.\n"
@@ -266,13 +283,22 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     else:
         manifest["Name"] = f"DIVIhud {VERSION} (MDL3)"
         manifest["Description"] = (
-            "TD2 联合战术频道版（基于 2.7.0 基线，视觉/玻璃/5|5|5 血槽/177 条音频零改动）："
-            "新增「语言 / Language」一键切换（默认双语 EN+ZH，可切纯英文或仅中文），"
-            "并随包落盘 MITNC-1.0 协议（MIT + NO CLAUDE）。需要 MDL3.6 3.6.0-dev.1 和 HD2 Data Hub 0.7.5。"
+            "TD2 动态细节精修版（纯 Lua 5.1 + MITNC-1.0）："
+            "友伤误判热修禁用、石焚器图标分离、P0 固定矩形防重建 + same_pixels 早退 + 熔断/复活守卫、"
+            "五级命中叉（含菱形收尖弱点黄叉 #E2BA54）、准星右侧四色伤害列、全类型背包 20 格白条轻扫、"
+            "暗橙脉冲扫描与威胁横幅、D.strikes() 与基础无弹跳抛物线估算（仅供参考），音频扩容至 183 条 / 170 字幕。"
+            "需要 MDL3.6 3.6.0-dev.1 和 HD2 Data Hub 0.7.5。"
         )
-        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · 双语/纯英文切换 / 177条SHD语音 / MITNC-1.0"
+        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · TD2动态精修 / 183条SHD音频 / MITNC-1.0"
         changelog_zh = (
             f"# {VERSION} (DIVIhud)\n\n"
+            "按 v2 定稿完成 Slice 0–4A 实施（纯 Lua 5.1 洁净室重写，MITNC-1.0）：\n"
+            "- Slice 0：硬禁用友伤误判 P0 语音、分离石焚器 `carryablebombsting`（不再误显 `s123`）；\n"
+            "- Slice 1：15 格血槽与敌人血条固定矩形占位防重建、`canvas_waist` 量化 `same_pixels` 早退、0.45s Q 标记预热与即时撤回、模块熔断器/1.2s 复活守卫/FOV 0.5s 缓存/120↔30 Hz 动效降频；\n"
+            "- Slice 2：五级命中叉（含 8 三角菱形收尖弱点黄叉 `#E2BA54`）、B5 1px 暗描边、TD2 命中/爆头/弱点/击杀音效、准星右侧四色漂浮伤害列；\n"
+            "- Slice 3：全类型 `D.backpacks()` 20 格白条与克制扫光、低 α 暗橙脉波、敌方角标（上限 8）、`侦测到 XX 个威胁` 横幅与脉冲扫描语音（183 条音频 / 170 条字幕）；\n"
+            "- Slice 4A：4 点针孔投影基底 + Liang-Barsky 避让裁剪、`D.strikes()` 落点与飞鹰航线、基础无弹跳抛物线估算（仅供参考）。\n\n"
+            "# 2.7.1 (DIVIhud)\n\n"
             "语言切换、public 包纯英化与 MITNC-1.0 协议落盘（基于 2.7.0 基线，视觉/玻璃/5|5|5 血槽/177 条音频零改动）：\n"
             "- 新增「语言 / Language」设置项（ui_lang：纯英文 / 双语 EN+ZH / 仅中文），自用版默认双语，public 版默认纯英文；\n"
             "- 纯英文模式下：字幕栏隐藏中文后缀并自适应单/双行紧凑高度、警告角标/兴趣点闪回（76 条英文短名）/武器模式卡/敌人血条全部输出纯英文；\n"

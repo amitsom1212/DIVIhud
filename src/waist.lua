@@ -107,6 +107,30 @@ do
         rect(x, y, max(1, w), h, color, w > 0 and alpha or 0)
     end
 
+    local function pack_shimmer(x, y, w, h, start_at, now, recharging, color)
+        if CFG.reduce_motion or w < 10 then return end
+        local age, dur
+        if start_at and now >= start_at and (now - start_at) < 0.40 then
+            age, dur = now - start_at, 0.40
+        elseif recharging then
+            age, dur = now % 1.40, 0.44
+            if age >= dur then return end
+        else
+            -- Calm full-ready periodic micro-sweep every 4.2s (0.40s sweep, alpha <= 165)
+            age, dur = now % 4.20, 0.40
+            if age >= dur then return end
+        end
+        local k = age / dur
+        local tail = clamp(w * 0.22, 16 * M3.s, w * 0.26)
+        local sx = x + (w + tail) * k - tail
+        local lx = max(x, sx)
+        local rx = min(x + w, sx + tail)
+        if rx > lx then
+            local a = (1 - abs(k * 2 - 1)) * 160
+            Materials.paint('etch_sweep', lx, y, rx - lx, h, color or TD2_WHITE, a)
+        end
+    end
+
     local function shimmer(x, y, w, h, start_at, now, color)
         if not start_at or (CFG.reduce_motion) then return end
         local age = now - start_at
@@ -212,7 +236,8 @@ do
         local has_strat = S.enabled ~= false
         local swapped = has_strat and CFG.swap_health_strat
         local has_mode = CFG.wm_card ~= false and (state.wm_mode or state.wm_ammo or state.wm_zero)
-        local has_pack = type(state.backpack) == 'table' and number(state.backpack.count) ~= nil
+        local has_pack = (type(state.pack_bar) == 'table' and number(state.pack_bar.fill) ~= nil)
+            or (type(state.backpack) == 'table' and number(state.backpack.count) ~= nil)
 
         local total_w = 278 * s
         local ammo_w = 84 * s
@@ -303,14 +328,34 @@ do
             bar_color = tint(bar_color, band > 0 and TD2_WHITE or TD2_BREAK_RED, 0.65)
         end
 
-        -- 1. Layer 1: Backpack ammo thin rail (hidden when no backpack)
+        -- 1. Layer 1: All-type TD2 20-segment top white backpack rail (hidden & top_pad reclaimed when no backpack)
         if g.pack then
+            local pb = type(state.pack_bar) == 'table' and state.pack_bar or nil
             local bp = state.backpack
-            local cnt, bmax = number(bp.count) or 0, number(bp.max) or 0
-            local pf = bmax > 0 and clamp(cnt / bmax, 0, 1) or 0
-            rect(g.bar_x, g.pack_y, g.bar_w, 3.5 * s, DARK, 185)
-            fill(g.bar_x, g.pack_y, g.bar_w * pf, 3.5 * s, TD2_SQUAD_CYAN, 235)
-            shimmer(g.bar_x, g.pack_y, g.bar_w, 3.5 * s, fx and fx.flash_pack, now, TD2_WHITE)
+            local pf, p_low, p_chg
+            if pb and number(pb.fill) ~= nil then
+                pf = clamp(number(pb.fill), 0, 1)
+                p_low = pb.low == true
+                p_chg = pb.recharging == true
+            else
+                local cnt, bmax = number(bp and bp.count) or 0, number(bp and bp.max) or 0
+                pf = bmax > 0 and clamp(cnt / bmax, 0, 1) or 0
+                p_low = pf <= 0.31
+                p_chg = false
+            end
+            local p_segs = 20
+            local p_gap = 1.6 * s
+            local p_h = 4.2 * s
+            local p_sw = (g.bar_w - (p_segs - 1) * p_gap) / p_segs
+            local p_col = p_low and TD2_BREAK_RED or TD2_WHITE
+            rect(g.bar_x - s, g.pack_y - 0.5 * s, g.bar_w + 2 * s, p_h + s, DARK, 165)
+            for i = 1, p_segs do
+                local psx = g.bar_x + (i - 1) * (p_sw + p_gap)
+                local sf = clamp(pf * p_segs - i + 1, 0, 1)
+                rect(psx, g.pack_y, max(1, p_sw), p_h, { 26, 30, 34 }, 140)
+                rect(psx, g.pack_y, max(1, p_sw * sf), p_h, p_col, sf > 0 and 240 or 0)
+            end
+            pack_shimmer(g.bar_x, g.pack_y, g.bar_w, p_h, fx and fx.flash_pack, now, p_chg, TD2_WHITE)
         end
 
         -- 2. Layer 2: Restrained 5|5|5 rectangular 15-segment TD2 health bar (= 150 HP, 10 HP each)

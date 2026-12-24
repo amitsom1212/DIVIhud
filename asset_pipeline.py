@@ -15,11 +15,19 @@ HUNTER_EDGE = get_path(
     "DIVIHUD_HUNTER_EDGE",
     Path(__file__).resolve().parent / "base" / "ui_lowhealthborderfx.png",
 )
+HUNTER_BAKED = HUNTER_EDGE.parent.parent.parent  # .../hunter/baked
+TD2_V280_TEX = {
+    "td2_pulse_scan": (HUNTER_BAKED / "vfx" / "textures" / "ui" / "ui_tex_dz_mission_scan.png", 128),
+    "td2_radial_grid": (HUNTER_BAKED / "ui" / "textures" / "seasonal_radialgrid.png", 128),
+    "td2_detect_mark": (HUNTER_BAKED / "ui" / "loose_icons" / "tutorials" / "detect_state.png", 64),
+    "td2_caution": (HUNTER_BAKED / "ui" / "textures" / "ui_caution_stripes.png", 64),
+}
 
 POI_SIGNS = ("data", "fort", "power", "cargo", "evac", "bio", "spire", "nest")
 SURFACES = (
     "mist_edge", "mist_light", "mist_array", "etch_sweep", "etch_break",
     "td2_body", "td2_slot", "td2_comms",
+    "td2_pulse_scan", "td2_radial_grid", "td2_detect_mark", "td2_caution",
     "mist_radar", "mist_link", "mist_probe", "mist_capsule",
 ) + tuple("mist_" + k for k in POI_SIGNS)
 
@@ -200,11 +208,50 @@ def td2_glass(directory):
         im.save(directory / (name + ".png"))
 
 
+def v280_textures(directory):
+    """Downscale single-channel grayscale TD2 textures into white+alpha masks with procedural fallbacks."""
+    for name, (src_path, sz) in TD2_V280_TEX.items():
+        if src_path.exists():
+            raw = Image.open(src_path)
+            if raw.mode == "L":
+                alpha = raw.resize((sz, sz), Image.Resampling.LANCZOS)
+            else:
+                rgba = raw.convert("RGBA")
+                a_ch = rgba.getchannel("A")
+                if a_ch.getextrema()[0] < 250:
+                    alpha = a_ch.resize((sz, sz), Image.Resampling.LANCZOS)
+                else:
+                    alpha = rgba.convert("L").resize((sz, sz), Image.Resampling.LANCZOS)
+            if alpha.getbbox() is None:
+                alpha = None
+        else:
+            alpha = None
+        if alpha is None:
+            alpha = Image.new("L", (sz, sz), 0)
+            d = ImageDraw.Draw(alpha)
+            if name == "td2_pulse_scan":
+                d.ellipse((6, 6, sz - 7, sz - 7), outline=210, width=max(2, sz // 32))
+                d.ellipse((sz // 4, sz // 4, 3 * sz // 4, 3 * sz // 4), outline=110, width=max(1, sz // 64))
+            elif name == "td2_radial_grid":
+                d.ellipse((4, 4, sz - 5, sz - 5), outline=180, width=2)
+                d.line((sz // 2, 4, sz // 2, sz - 5), fill=90, width=1)
+                d.line((4, sz // 2, sz - 5, sz // 2), fill=90, width=1)
+            elif name == "td2_detect_mark":
+                d.line([(8, 16), (sz // 2, sz - 10), (sz - 8, 16)], fill=240, width=max(2, sz // 10))
+            else:
+                for off in range(-sz, sz * 2, max(8, sz // 8)):
+                    d.line([(off, 0), (off - sz, sz)], fill=190, width=max(4, sz // 16))
+        out = Image.new("RGBA", (sz, sz), (255, 255, 255, 255))
+        out.putalpha(alpha)
+        out.save(directory / (name + ".png"))
+
+
 def generate_surfaces(directory):
     directory.mkdir(parents=True, exist_ok=True)
     effects(directory)
     td2_glass(directory)
     _generate_edge(directory)
+    v280_textures(directory)
     mask(directory, "mist_light", 128, 64, lambda x, y, u, v:
          max(0, 1 - hypot(2 * u - 1, 2 * v - 1)) ** 1.7)
     mask(directory, "mist_array", 256, 64, array_mask)
