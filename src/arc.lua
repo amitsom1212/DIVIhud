@@ -144,6 +144,44 @@ do
         return u, v, w
     end
 
+    -- Validate a caller-supplied basis table without allocating.
+    local function basis_ok(b)
+        if type(b) ~= 'table' then return false end
+        return finite(b.ox) and finite(b.oy) and finite(b.oz)
+            and finite(b.u0) and finite(b.ux) and finite(b.uy) and finite(b.uz)
+            and finite(b.v0) and finite(b.vx) and finite(b.vy) and finite(b.vz)
+            and finite(b.w0) and b.w0 > 0.500000001 and b.w0 < huge
+            and finite(b.wx) and finite(b.wy) and finite(b.wz)
+    end
+
+    -- Reusable-target variant of Arc.make_basis: writes the 15 scalar basis
+    -- fields into `basis` without allocating a table or an `origin` sub-table.
+    -- Returns nil (caller falls back to per-point project_ctx) when the four
+    -- samples are unavailable or near-plane invalid.
+    local function make_basis_into(basis, x, y, z, project_fn)
+        if type(basis) ~= 'table' or not callable(project_fn) then return nil end
+        local ox, oy, oz = finite(x), finite(y), finite(z)
+        if not (ox and oy and oz) then return nil end
+
+        local u0, v0, d0 = sample_project(project_fn, ox, oy, oz)
+        local u1, v1, d1 = sample_project(project_fn, ox + 1, oy, oz)
+        local u2, v2, d2 = sample_project(project_fn, ox, oy + 1, oz)
+        local u3, v3, d3 = sample_project(project_fn, ox, oy, oz + 1)
+        if not (u0 and u1 and u2 and u3) then return nil end
+        if not (d0 > 0.5 and d1 > 0.5 and d2 > 0.5 and d3 > 0.5) then return nil end
+
+        local U0, V0 = u0 * d0, v0 * d0
+        local U1, V1 = u1 * d1, v1 * d1
+        local U2, V2 = u2 * d2, v2 * d2
+        local U3, V3 = u3 * d3, v3 * d3
+
+        basis.ox, basis.oy, basis.oz = ox, oy, oz
+        basis.u0, basis.ux, basis.uy, basis.uz = U0, U1 - U0, U2 - U0, U3 - U0
+        basis.v0, basis.vx, basis.vy, basis.vz = V0, V1 - V0, V2 - V0, V3 - V0
+        basis.w0, basis.wx, basis.wy, basis.wz = d0, d1 - d0, d2 - d0, d3 - d0
+        return basis
+    end
+
     -- ================================================================
     -- 2. Liang-Barsky segment clipping against avoidance rectangles
     -- ================================================================
@@ -633,6 +671,48 @@ do
         return u, v, d
     end
 
+    -- Strike overlays: prefer caller-supplied ctx.basis, otherwise build one
+    -- into a module-level scratch table from the strike's center/target/position.
+    -- Points within 120 m of the basis origin use pure scalar multiply-add;
+    -- farther points (or near-plane rejection) fall back to ctx.project.
+    local _strike_basis = {}
+    local _strike_active = nil
+
+    local function proj_active(ctx, x, y, z)
+        local b = _strike_active
+        if b and type(x) == 'number' and type(y) == 'number' and type(z) == 'number'
+            and x == x and y == y and z == z then
+            local dx, dy, dz = x - b.ox, y - b.oy, z - b.oz
+            if dx * dx + dy * dy + dz * dz <= 14400 then
+                local w = b.w0 + b.wx * dx + b.wy * dy + b.wz * dz
+                if w == w and w > 0.500000001 and w < huge then
+                    local u = (b.u0 + b.ux * dx + b.uy * dy + b.uz * dz) / w
+                    local v = (b.v0 + b.vx * dx + b.vy * dy + b.vz * dz) / w
+                    if u == u and v == v and abs(u) < huge and abs(v) < huge then
+                        return u, v, w
+                    end
+                end
+            end
+        end
+        return project_ctx(ctx, x, y, z)
+    end
+
+    local function strike_basis_push(ctx, ax, ay, az)
+        local prev = _strike_active
+        local b = nil
+        local cb = ctx and ctx.basis
+        if basis_ok(cb) then
+            b = cb
+        elseif type(ax) == 'number' and type(ay) == 'number' and type(az) == 'number'
+            and ax == ax and ay == ay and az == az then
+            if make_basis_into(_strike_basis, ax, ay, az, ctx.project) then
+                b = _strike_basis
+            end
+        end
+        _strike_active = b
+        return prev
+    end
+
     local function point_blocked(x, y, obstacles)
         if type(obstacles) ~= 'table' then return false end
         local single = (obstacles[1] == nil and (obstacles.x ~= nil or obstacles.w ~= nil))
@@ -646,29 +726,202 @@ do
 
     -- Every visible line segment goes through Arc.clip_line; obstacles such as
     -- the waist panel and subtitle box are therefore never covered.
+    -- Module-level reusable flat buffers: clipped segments reuse `_clip_iv`
+    -- (hidden t-intervals) and `_clip_out` (output x1,y1,x2,y2 quads) with no
+    -- per-call temporary tables; the on-screen fast path allocates nothing.
+    local _clip_iv = {}
+    local _clip_iv_cap = 64
+    local _clip_out = {}
+    local _clip_out_cap = 65
+
+    local function stroke_seg_slow(fn, obstacles, x1, y1, x2, y2, th, col, alpha, dx, dy)
+        local iv = _clip_iv
+        local iv_n = 0
+        local single = (obstacles[1] == nil and (obstacles.x ~= nil or obstacles.w ~= nil))
+        local n_obs = single and 1 or #obstacles
+        for i = 1, n_obs do
+            local o = single and obstacles or obstacles[i]
+            local xmin, ymin, xmax, ymax = rect_bounds(o)
+            if xmin then
+                local t0, t1 = 0, 1
+                local ok = true
+                if dx == 0 then
+                    if x1 < xmin or x1 > xmax then ok = false end
+                else
+                    local a = (xmin - x1) / dx
+                    local b = (xmax - x1) / dx
+                    if a > b then a, b = b, a end
+                    if a > t0 then t0 = a end
+                    if b < t1 then t1 = b end
+                    if t0 >= t1 then ok = false end
+                end
+                if ok then
+                    if dy == 0 then
+                        if y1 < ymin or y1 > ymax then ok = false end
+                    else
+                        local a = (ymin - y1) / dy
+                        local b = (ymax - y1) / dy
+                        if a > b then a, b = b, a end
+                        if a > t0 then t0 = a end
+                        if b < t1 then t1 = b end
+                        if t0 >= t1 then ok = false end
+                    end
+                end
+                if ok then
+                    if t0 < 0 then t0 = 0 end
+                    if t1 > 1 then t1 = 1 end
+                    if t1 - t0 > 1e-9 then
+                        if iv_n >= _clip_iv_cap then
+                            local ncap = _clip_iv_cap * 2
+                            local nv = {}
+                            for k = 1, _clip_iv_cap * 2 do nv[k] = iv[k] end
+                            _clip_iv = nv
+                            iv = nv
+                            _clip_iv_cap = ncap
+                        end
+                        local base = iv_n * 2
+                        iv[base + 1] = t0
+                        iv[base + 2] = t1
+                        iv_n = iv_n + 1
+                    end
+                end
+            end
+        end
+
+        if iv_n == 0 then
+            fn(x1, y1, x2, y2, th, col, alpha)
+            return 1
+        end
+
+        -- Insertion sort hidden intervals by entry parameter (flat pairs).
+        for i = 2, iv_n do
+            local va = iv[(i - 1) * 2 + 1]
+            local vb = iv[(i - 1) * 2 + 2]
+            local j = i - 1
+            while j >= 1 and iv[(j - 1) * 2 + 1] > va do
+                iv[j * 2 + 1] = iv[(j - 1) * 2 + 1]
+                iv[j * 2 + 2] = iv[(j - 1) * 2 + 2]
+                j = j - 1
+            end
+            iv[j * 2 + 1] = va
+            iv[j * 2 + 2] = vb
+        end
+
+        -- Need at most iv_n + 1 output segments.
+        local out = _clip_out
+        if _clip_out_cap < iv_n + 1 then
+            local ncap = iv_n + 1
+            local nv = {}
+            for k = 1, _clip_out_cap * 4 do nv[k] = out[k] end
+            _clip_out = nv
+            out = nv
+            _clip_out_cap = ncap
+        end
+        local out_n = 0
+        local cursor = 0
+        for i = 1, iv_n do
+            local a, b = iv[(i - 1) * 2 + 1], iv[(i - 1) * 2 + 2]
+            if b > cursor then
+                if a > cursor + 1e-7 then
+                    local ob = out_n * 4
+                    out[ob + 1] = x1 + dx * cursor
+                    out[ob + 2] = y1 + dy * cursor
+                    out[ob + 3] = x1 + dx * a
+                    out[ob + 4] = y1 + dy * a
+                    out_n = out_n + 1
+                end
+                if b > cursor then cursor = b end
+            end
+        end
+        if cursor < 1 - 1e-7 then
+            local ob = out_n * 4
+            out[ob + 1] = x1 + dx * cursor
+            out[ob + 2] = y1 + dy * cursor
+            out[ob + 3] = x2
+            out[ob + 4] = y2
+            out_n = out_n + 1
+        end
+        for i = 1, out_n do
+            local ob = (i - 1) * 4
+            fn(out[ob + 1], out[ob + 2], out[ob + 3], out[ob + 4], th, col, alpha)
+        end
+        return out_n
+    end
+
     local function stroke_seg(ctx, obstacles, x1, y1, x2, y2, th, col, alpha)
         local fn = ctx and ctx.line
         if not callable(fn) then return 0 end
-        if not (finite(x1) and finite(y1) and finite(x2) and finite(y2)) then return 0 end
-        local segs = Arc.clip_line(x1, y1, x2, y2, obstacles)
-        local n = 0
-        for i = 1, #segs do
-            local sg = segs[i]
-            fn(sg.x1, sg.y1, sg.x2, sg.y2, th, col, alpha)
-            n = n + 1
+        x1, y1, x2, y2 = finite(x1), finite(y1), finite(x2), finite(y2)
+        if not (x1 and y1 and x2 and y2) then return 0 end
+        -- Zero-allocation fast path: no obstacles, or segment AABB disjoint
+        -- from every avoidance rectangle -> draw the raw segment directly.
+        if type(obstacles) ~= 'table' then
+            fn(x1, y1, x2, y2, th, col, alpha)
+            return 1
         end
-        return n
+        local single = (obstacles[1] == nil and (obstacles.x ~= nil or obstacles.w ~= nil))
+        local n_obs = single and 1 or #obstacles
+        if n_obs == 0 then
+            fn(x1, y1, x2, y2, th, col, alpha)
+            return 1
+        end
+        local ax0 = x1 < x2 and x1 or x2
+        local ax1 = x1 > x2 and x1 or x2
+        local ay0 = y1 < y2 and y1 or y2
+        local ay1 = y1 > y2 and y1 or y2
+        local hit = false
+        for i = 1, n_obs do
+            local o = single and obstacles or obstacles[i]
+            local xmin, ymin, xmax, ymax = rect_bounds(o)
+            if xmin and not (xmax < ax0 or xmin > ax1 or ymax < ay0 or ymin > ay1) then
+                hit = true
+                break
+            end
+        end
+        if not hit then
+            fn(x1, y1, x2, y2, th, col, alpha)
+            return 1
+        end
+        return stroke_seg_slow(fn, obstacles, x1, y1, x2, y2, th, col, alpha, x2 - x1, y2 - y1)
+    end
+
+    -- Precomputed unit-circle tables for stroke_ring_screen (10/12/14 cover all
+    -- rings in this module; any other segment count is cached lazily).
+    local _ring_trig = {}
+    do
+        local segs = { 10, 12, 14 }
+        for k = 1, #segs do
+            local seg = segs[k]
+            local cs, sn = {}, {}
+            for i = 1, seg + 1 do
+                local ang = (i * 2 * pi) / seg
+                cs[i] = cos(ang)
+                sn[i] = sin(ang)
+            end
+            _ring_trig[seg] = { cs, sn }
+        end
     end
 
     local function stroke_ring_screen(ctx, obstacles, cu, cv, radius, segments, th, col, alpha)
         if not (cu and cv and radius and radius > 0.05) then return 0 end
         segments = segments or 12
+        local trig = _ring_trig[segments]
+        if not trig then
+            local cs, sn = {}, {}
+            for i = 1, segments + 1 do
+                local ang = (i * 2 * pi) / segments
+                cs[i] = cos(ang)
+                sn[i] = sin(ang)
+            end
+            trig = { cs, sn }
+            _ring_trig[segments] = trig
+        end
+        local cs, sn = trig[1], trig[2]
         local count = 0
-        local px = cu + cos(2 * pi / segments) * radius
-        local py = cv + sin(2 * pi / segments) * radius
+        local px = cu + cs[1] * radius
+        local py = cv + sn[1] * radius
         for i = 2, segments + 1 do
-            local ang = i * 2 * pi / segments
-            local qx, qy = cu + cos(ang) * radius, cv + sin(ang) * radius
+            local qx, qy = cu + cs[i] * radius, cv + sn[i] * radius
             count = count + stroke_seg(ctx, obstacles, px, py, qx, qy, th, col, alpha)
             px, py = qx, qy
         end
@@ -736,7 +989,7 @@ do
         segments = segments or 28
         for i = 0, segments - 1 do
             local ang = i * 2 * pi / segments
-            local u, v = project_ctx(ctx, cx + cos(ang) * radius, cy + sin(ang) * radius, cz)
+            local u, v = proj_active(ctx, cx + cos(ang) * radius, cy + sin(ang) * radius, cz)
             pts[#pts + 1] = u and { u, v } or nil
         end
         if pts[1] then pts[#pts + 1] = pts[1] end
@@ -758,7 +1011,7 @@ do
         local px, py = -uy, ux
         local cap_n = max(4, floor(segments / 3))
         local function push(x, y, z)
-            local u, v = project_ctx(ctx, x, y, z)
+            local u, v = proj_active(ctx, x, y, z)
             pts[#pts + 1] = u and { u, v } or nil
         end
         -- Side at +perp from a to b.
@@ -941,6 +1194,7 @@ do
             end
         end
         if not center_z then center_z = 0 end
+        local prev_basis = strike_basis_push(ctx, center_x, center_y, center_z)
 
         -- Thin dashed envelope (circle or capsule) + separate danger ring.
         if type(env) == 'table' then
@@ -969,9 +1223,9 @@ do
                 max(1, 1.0 * s), COLOR_DANGER, 125, s)
 
             -- Optional low-alpha caution hatches on the danger edge.
-            local cu, cv = project_ctx(ctx, center_x, center_y, center_z)
+            local cu, cv = proj_active(ctx, center_x, center_y, center_z)
             if cu then
-                local xu, xv = project_ctx(ctx, center_x + danger, center_y, center_z)
+                local xu, xv = proj_active(ctx, center_x + danger, center_y, center_z)
                 if xu then
                     local rpx = sqrt((xu - cu) * (xu - cu) + (xv - cv) * (xv - cv))
                     draw_caution_hatches(ctx, obstacles, cu, cv, rpx)
@@ -989,7 +1243,7 @@ do
                 local pz = center_z
                 if type(p) == 'table' and finite(p.z) then pz = finite(p.z) end
                 if px then
-                    local u, v = project_ctx(ctx, px, py, pz)
+                    local u, v = proj_active(ctx, px, py, pz)
                     if u then
                         stroke_ring_screen(ctx, obstacles, u, v, 4.3 * s, 10, max(1, 1.0 * s), COLOR_ORANGE, 225)
                         drawn = drawn + 1
@@ -1009,7 +1263,7 @@ do
                 local pz = center_z
                 if type(p) == 'table' and finite(p.z) then pz = finite(p.z) end
                 if px then
-                    local u, v = project_ctx(ctx, px, py, pz)
+                    local u, v = proj_active(ctx, px, py, pz)
                     if u then
                         local th_w = max(1, 1.15 * s)
                         stroke_ring_screen(ctx, obstacles, u, v, 5.2 * s, 10, th_w, COLOR_DANGER, 200)
@@ -1021,13 +1275,14 @@ do
                 end
             end
         elseif flights == true and center_x then
-            local u, v = project_ctx(ctx, center_x, center_y, center_z)
+            local u, v = proj_active(ctx, center_x, center_y, center_z)
             if u then
                 local r = 4.5 * s
                 stroke_seg(ctx, obstacles, u - r, v - r, u + r, v + r, th, COLOR_DANGER, 210)
                 stroke_seg(ctx, obstacles, u - r, v + r, u + r, v - r, th, COLOR_DANGER, 210)
             end
         end
+        _strike_active = prev_basis
     end
 
     local function draw_eagle(ctx, st, obstacles, s)
@@ -1035,10 +1290,14 @@ do
         local fx, fy, fz = xyz(st.from)
         local tx, ty, tz = xyz(st.to)
         local fu, fv, tu, tv
+        local ax, ay, az = tx, ty, tz
+        if not (ax and ay and az) then ax, ay, az = fx, fy, fz end
+        if not (ax and ay and az) then ax, ay, az = xyz(st.target) end
+        local prev_basis = strike_basis_push(ctx, ax, ay, az)
 
         if fx and tx then
-            fu, fv = project_ctx(ctx, fx, fy, fz)
-            tu, tv = project_ctx(ctx, tx, ty, tz)
+            fu, fv = proj_active(ctx, fx, fy, fz)
+            tu, tv = proj_active(ctx, tx, ty, tz)
         end
         if fu and tu then
             -- from -> to route line.
@@ -1065,7 +1324,7 @@ do
                 if drawn >= 24 then break end
                 local px, py, pz = xyz(pts[i])
                 if px then
-                    local u, v = project_ctx(ctx, px, py, pz)
+                    local u, v = proj_active(ctx, px, py, pz)
                     if u then
                         stroke_ring_screen(ctx, obstacles, u, v, 3.6 * s, 10, max(1, 1.0 * s), COLOR_ORANGE, 210)
                         local tick = 1.5 * s
@@ -1082,12 +1341,13 @@ do
             local gx, gy, gz = xyz(st.target)
             if not gx then gx, gy, gz = tx, ty, tz end
             if gx then
-                local u, v = project_ctx(ctx, gx, gy, gz)
+                local u, v = proj_active(ctx, gx, gy, gz)
                 if u then
                     stroke_ring_screen(ctx, obstacles, u, v, 5.2 * s, 12, th, COLOR_ORANGE, 220)
                 end
             end
         end
+        _strike_active = prev_basis
     end
 
     local function draw_orbital(ctx, st, obstacles, s)
@@ -1096,13 +1356,15 @@ do
             px, py, pz = xyz(st.envelope.center)
         end
         if not px then return end
-        local u, v = project_ctx(ctx, px, py, pz)
-        if not u then return end
+        local prev_basis = strike_basis_push(ctx, px, py, pz)
+        local u, v = proj_active(ctx, px, py, pz)
+        if not u then _strike_active = prev_basis; return end
         local th = max(1, 1.1 * s)
         stroke_ring_screen(ctx, obstacles, u, v, 6.4 * s, 14, th, COLOR_ORANGE, 225)
         local tick = 1.1 * s
         stroke_seg(ctx, obstacles, u - tick, v, u + tick, v, th, COLOR_ORANGE, 200)
         stroke_seg(ctx, obstacles, u, v - tick, u, v + tick, th, COLOR_ORANGE, 200)
+        _strike_active = prev_basis
     end
 
     -- 2.8.6 Item #6: Restrained TD2 amber-orange (#E86C2A) vertical holo pillar
@@ -1114,9 +1376,10 @@ do
     local function draw_strat_pillar(ctx, obstacles, s, px, py, pz, r_m, eta_s)
         if not (px and py) then return end
         pz = pz or 0
+        local prev_basis = strike_basis_push(ctx, px, py, pz)
         local rad = max(1.6, min(6.0, tonumber(r_m) or 2.2))
-        local u0, v0 = project_ctx(ctx, px, py, pz + 0.08)
-        local u1, v1 = project_ctx(ctx, px, py, pz + 4.8)
+        local u0, v0 = proj_active(ctx, px, py, pz + 0.08)
+        local u1, v1 = proj_active(ctx, px, py, pz + 4.8)
         local th = max(1, 1.15 * s)
         local amber = TD2_AMBER
         -- Thin vertical amber/cool-white core pillar
@@ -1131,7 +1394,7 @@ do
                 local pu, pv
                 for i = 0, segs do
                     local ang = (i / segs) * 2 * math.pi
-                    local nu, nv = project_ctx(ctx, px + math.cos(ang) * rr, py + math.sin(ang) * rr, zz)
+                    local nu, nv = proj_active(ctx, px + math.cos(ang) * rr, py + math.sin(ang) * rr, zz)
                     if pu and nu and (i % 2 == 1) then
                         stroke_seg(ctx, obstacles, pu, pv, nu, nv, th, col_r, a_r)
                     end
@@ -1150,18 +1413,85 @@ do
                 ctx.label(lbl, u1, v1 - 14 * s, 11 * s, { 253, 245, 230 }, 235, 'center')
             end
         end
+        _strike_active = prev_basis
     end
 
     -- 2.8.6 Item #3: Bright, thick TD2 ground compass tick ring around player feet
     -- (z + 0.05) with dark under-shadow for legibility over sand/purple/grass.
+    -- Precomputed geometry: 24 tick directions + radii, and 4 cardinal labels.
+    local COMP_RAD = 2.4
+    local COMP_TICKS = 24
+    local COMP_TICK = {}
+    for i = 0, COMP_TICKS - 1 do
+        local ang = (i / COMP_TICKS) * 2 * pi
+        local ca, sa = cos(ang), sin(ang)
+        local cardinal = (i % 6 == 0)
+        local is_n = (i == 6) -- +Y is North
+        local r_in = is_n and (COMP_RAD - 0.36) or (cardinal and (COMP_RAD - 0.24) or (COMP_RAD - 0.12))
+        local w_main = is_n and 4.2 or (cardinal and 3.4 or 2.6)
+        COMP_TICK[i + 1] = {
+            ox1 = ca * r_in, oy1 = sa * r_in,
+            ox2 = ca * COMP_RAD, oy2 = sa * COMP_RAD,
+            th = w_main,
+            cardinal = cardinal, is_n = is_n,
+            alpha = is_n and 248 or (cardinal and 232 or 168),
+        }
+    end
+    local COMP_LABEL_R = COMP_RAD + 0.32
+    local COMP_LABEL = {
+        { dx = 0, dy = COMP_LABEL_R, en = 'N', zh = '北' },
+        { dx = COMP_LABEL_R, dy = 0, en = 'E', zh = '东' },
+        { dx = 0, dy = -COMP_LABEL_R, en = 'S', zh = '南' },
+        { dx = -COMP_LABEL_R, dy = 0, en = 'W', zh = '西' },
+    }
+
+    -- Reusable basis + per-frame screen-coordinate cache for the compass.
+    local _comp_basis = {}
+    local _comp_cache = {
+        valid = false,
+        ox = 0, oy = 0, oz = 0,
+        s = -1, lang = nil, cam_sig = nil, obs_sig = -1, basis_ref = nil, rebuilt_at = nil,
+        tick_valid = {}, tick_uv = {},
+        label_valid = {}, label_uv = {},
+    }
+    for k = 1, COMP_TICKS * 4 do _comp_cache.tick_uv[k] = 0 end
+    for k = 1, 8 do _comp_cache.label_uv[k] = 0 end
+
+    local function basis_uv(b, x, y, z)
+        local dx, dy, dz = x - b.ox, y - b.oy, z - b.oz
+        local w = b.w0 + b.wx * dx + b.wy * dy + b.wz * dz
+        if not (w == w and w > 0.500000001 and w < huge) then return nil end
+        local u = (b.u0 + b.ux * dx + b.uy * dy + b.uz * dz) / w
+        local v = (b.v0 + b.vx * dx + b.vy * dy + b.vz * dz) / w
+        if not (u == u and v == v and abs(u) < huge and abs(v) < huge) then return nil end
+        return u, v
+    end
+
+    local function comp_obs_sig(obstacles)
+        if type(obstacles) ~= 'table' then return 0 end
+        local single = (obstacles[1] == nil and (obstacles.x ~= nil or obstacles.w ~= nil))
+        local n = single and 1 or #obstacles
+        local h = 5381
+        for i = 1, n do
+            local x0, y0, x1, y1 = rect_bounds(single and obstacles or obstacles[i])
+            if x0 then
+                h = (h * 33 + floor(x0 * 64 + 0.5)) % 2147483647
+                h = (h * 33 + floor(y0 * 64 + 0.5)) % 2147483647
+                h = (h * 33 + floor(x1 * 64 + 0.5)) % 2147483647
+                h = (h * 33 + floor(y1 * 64 + 0.5)) % 2147483647
+            else
+                h = (h * 33 + 7) % 2147483647
+            end
+        end
+        return h
+    end
+
     function Arc.draw_compass(ctx, pos, obstacles, lang)
         if type(ctx) ~= 'table' or type(pos) ~= 'table' then return 0 end
         local px, py, pz = xyz(pos)
         if not px then return 0 end
         pz = pz + 0.05
         local s = scale_of(ctx)
-        local rad = 2.4
-        local ticks = 24
         local th_base = 2.6 * s
         local th_major = 3.4 * s
         local th_north = 4.2 * s
@@ -1170,39 +1500,137 @@ do
         local amb = TD2_AMBER
         local wht = COMPASS_WHITE
         local shd = COMPASS_SHADOW
+
+        local cache = _comp_cache
+        local csig = ctx.cam_sig
+        local now = finite(ctx.now)
+        local obs_sig = comp_obs_sig(obstacles)
+        local reuse = false
+        if cache.valid then
+            -- perf_low throttle: reuse the last rebuilt screen coords for < 1/30 s.
+            if ctx.perf_low == true and now ~= nil and cache.rebuilt_at ~= nil then
+                local dt = now - cache.rebuilt_at
+                if dt >= 0 and dt < (1 / 30) then reuse = true end
+            end
+            -- Static frame: identical camera signature + position + scale + lang
+            -- + obstacles -> skip the 4-point sampling and all projection math.
+            if not reuse and csig ~= nil and csig == cache.cam_sig
+                and abs(px - cache.ox) < 0.02 and abs(py - cache.oy) < 0.02 and abs(pz - cache.oz) < 0.02
+                and cache.s == s and cache.lang == lang and cache.obs_sig == obs_sig
+                and cache.basis_ref == ctx.basis then
+                reuse = true
+            end
+        end
+
+        if not reuse then
+            local b = nil
+            local cb = ctx.basis
+            if basis_ok(cb) then
+                b = cb
+            else
+                b = make_basis_into(_comp_basis, px, py, pz, ctx.project)
+            end
+            local tuv = cache.tick_uv
+            local tval = cache.tick_valid
+            local luv = cache.label_uv
+            local lval = cache.label_valid
+            if b then
+                -- Pure Lua scalar multiply-add (inlined project_basis):
+                -- 0 world_to_screen calls, 0 Vector3 / table allocations.
+                for i = 1, COMP_TICKS do
+                    local t = COMP_TICK[i]
+                    local u1, v1 = basis_uv(b, px + t.ox1, py + t.oy1, pz)
+                    local u2, v2
+                    if u1 then u2, v2 = basis_uv(b, px + t.ox2, py + t.oy2, pz) end
+                    if u1 and u2 then
+                        local base = (i - 1) * 4
+                        tuv[base + 1], tuv[base + 2], tuv[base + 3], tuv[base + 4] = u1, v1, u2, v2
+                        tval[i] = true
+                    else
+                        tval[i] = false
+                    end
+                end
+                for i = 1, 4 do
+                    local d = COMP_LABEL[i]
+                    local lu, lv = basis_uv(b, px + d.dx, py + d.dy, pz)
+                    if lu then
+                        local base = (i - 1) * 2
+                        luv[base + 1], luv[base + 2] = lu, lv
+                        lval[i] = true
+                    else
+                        lval[i] = false
+                    end
+                end
+            else
+                -- Safe fallback: original per-point projection (e.g. when the
+                -- host projection returns no finite depth for 4-point sampling).
+                for i = 1, COMP_TICKS do
+                    local t = COMP_TICK[i]
+                    local u1, v1 = project_ctx(ctx, px + t.ox1, py + t.oy1, pz)
+                    local u2, v2 = project_ctx(ctx, px + t.ox2, py + t.oy2, pz)
+                    if u1 and u2 then
+                        local base = (i - 1) * 4
+                        tuv[base + 1], tuv[base + 2], tuv[base + 3], tuv[base + 4] = u1, v1, u2, v2
+                        tval[i] = true
+                    else
+                        tval[i] = false
+                    end
+                end
+                for i = 1, 4 do
+                    local d = COMP_LABEL[i]
+                    local lu, lv = project_ctx(ctx, px + d.dx, py + d.dy, pz)
+                    if lu and lv then
+                        local base = (i - 1) * 2
+                        luv[base + 1], luv[base + 2] = lu, lv
+                        lval[i] = true
+                    else
+                        lval[i] = false
+                    end
+                end
+            end
+            cache.valid = true
+            cache.cam_sig = csig
+            cache.ox, cache.oy, cache.oz = px, py, pz
+            cache.s = s
+            cache.lang = lang
+            cache.obs_sig = obs_sig
+            cache.basis_ref = ctx.basis
+            cache.rebuilt_at = now
+        end
+
         local drawn = 0
-        for i = 0, ticks - 1 do
-            local ang = (i / ticks) * 2 * math.pi
-            local ca, sa = math.cos(ang), math.sin(ang)
-            local cardinal = (i % 6 == 0)
-            local is_n = (i == 6) -- +Y is North
-            local r_in = is_n and (rad - 0.36) or (cardinal and (rad - 0.24) or (rad - 0.12))
-            local u1, v1 = project_ctx(ctx, px + ca * r_in, py + sa * r_in, pz)
-            local u2, v2 = project_ctx(ctx, px + ca * rad, py + sa * rad, pz)
-            if u1 and u2 then
-                local th = is_n and th_north or (cardinal and th_major or th_base)
+        local tuv = cache.tick_uv
+        local tval = cache.tick_valid
+        for i = 1, COMP_TICKS do
+            if tval[i] then
+                local base = (i - 1) * 4
+                local u1, v1 = tuv[base + 1], tuv[base + 2]
+                local u2, v2 = tuv[base + 3], tuv[base + 4]
+                local t = COMP_TICK[i]
+                local is_n = t.is_n
+                local th = is_n and th_north or (t.cardinal and th_major or th_base)
                 local col = is_n and amb or wht
-                local al = is_n and 248 or (cardinal and 232 or 168)
+                local al = t.alpha
                 stroke_seg(ctx, obstacles, u1, v1 + shadow_dy, u2, v2 + shadow_dy,
                     th + th_shadow_pad, shd, 135)
                 stroke_seg(ctx, obstacles, u1, v1, u2, v2, th, col, al)
                 drawn = drawn + 1
             end
         end
-        local labels_en = { { 0, 1, 'N' }, { 1, 0, 'E' }, { 0, -1, 'S' }, { -1, 0, 'W' } }
-        local labels_zh = { { 0, 1, '北' }, { 1, 0, '东' }, { 0, -1, '南' }, { -1, 0, '西' } }
-        local defs = (lang == 'en') and labels_en or labels_zh
+        local luv = cache.label_uv
+        local lval = cache.label_valid
         for i = 1, 4 do
-            local d = defs[i]
-            local lu, lv = project_ctx(ctx, px + d[1] * (rad + 0.32), py + d[2] * (rad + 0.32), pz)
-            if lu and lv then
+            if lval[i] then
+                local d = COMP_LABEL[i]
+                local lu, lv = luv[(i - 1) * 2 + 1], luv[(i - 1) * 2 + 2]
                 local is_n = (i == 1)
                 local col_l = is_n and amb or wht
                 local al = is_n and 248 or 242
+                local text = (lang == 'en') and d.en or d.zh
                 if lang == 'en' and type(ctx.glyph) == 'function' then
-                    ctx.glyph(d[3], lu, lv - 6.5 * s, (is_n and 15 or 13) * s, col_l, al, 'center', nil, true)
+                    ctx.glyph(text, lu, lv - 6.5 * s, (is_n and 15 or 13) * s, col_l, al, 'center', nil, true)
                 elseif type(ctx.label) == 'function' then
-                    ctx.label(d[3], lu, lv - 7.5 * s, (is_n and 15 or 13) * s, col_l, al, 'center')
+                    ctx.label(text, lu, lv - 7.5 * s, (is_n and 15 or 13) * s, col_l, al, 'center')
                 end
             end
         end
@@ -1212,6 +1640,7 @@ do
     function Arc.draw_strikes(ctx, strikes, obstacles)
         if type(ctx) ~= 'table' or type(strikes) ~= 'table' then return 0 end
         local s = scale_of(ctx)
+        _strike_active = nil
 
         local function dispatch(st, default_kind)
             if type(st) ~= 'table' then return end

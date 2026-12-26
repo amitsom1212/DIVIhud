@@ -1,4 +1,4 @@
--- DIVIhud 2.8.6 · 3D World-Space Holographic Pulse Scan Wave (`M3.scan3d`).
+-- DIVIhud 2.8.9 · 3D World-Space Holographic Pulse Scan Wave (`M3.scan3d`).
 -- Pure Lua 5.1 using native Stingray ProceduralMesh + RenderBuffer APIs
 -- (zero FFI, zero bundles.nxa, zero exe offsets, zero new top-level locals).
 --
@@ -31,6 +31,15 @@ do
     S3.MODE_RING = 0.01
     S3.MODE_PILLAR = -20
 
+    -- 2.8.9 idle/power tuning:
+    --   static FX mesh uploads only need a low-frequency keepalive (1 upload / 10s balanced,
+    --   1 upload / 15s low preset); while FX quads actually move in `low`, pace dirty
+    --   uploads to at most one per 1/15s (15 Hz). Consecutive native failures back off.
+    local FX_KEEPALIVE_BAL = 10.0
+    local FX_KEEPALIVE_LOW = 15.0
+    local FX_MIN_INTERVAL_LOW = 1 / 15
+    local FX_RETRY_SEC = 0.5
+
     local RING_RED    = { 208, 69, 62 }
     local RING_PURPLE = { 155, 107, 232 }
     local RING_GOLD   = { 229, 184, 66 }
@@ -39,6 +48,11 @@ do
 
     -- Fullscreen/world quad vertices (2 triangles, 6 vertices, 10 floats each)
     local CORNERS = { -1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1 }
+
+    -- Named key accessor for pcall (avoids allocating an anonymous closure per frame).
+    local function get_key(t, k)
+        return t[k]
+    end
 
     -- Native namespace probing: Stingray / MDL3 may expose namespaces as tables or
     -- userdata proxies, and constructors as functions or callable tables/userdata.
@@ -60,7 +74,7 @@ do
             if ok and v ~= nil then return v end
         end
         if sr ~= nil then
-            local ok, v = pcall(function() return sr[name] end)
+            local ok, v = pcall(get_key, sr, name)
             if ok and v ~= nil then return v end
         end
         if type(_G) == 'table' then
@@ -72,14 +86,14 @@ do
 
     local function member(ns, key)
         if ns == nil then return nil end
-        local ok, v = pcall(function() return ns[key] end)
+        local ok, v = pcall(get_key, ns, key)
         if ok then return v end
         return nil
     end
 
     local function member_type(ns, key)
         if ns == nil then return 'nil' end
-        local ok, v = pcall(function() return ns[key] end)
+        local ok, v = pcall(get_key, ns, key)
         if not ok then return 'error' end
         return type(v)
     end
@@ -159,6 +173,22 @@ do
         centre = nil,
         active = false,
         last_radius = -1,
+        -- 2.8.9 centralized bounds caches (camera-centred box + native fn identity)
+        box_x = nil, box_y = nil, box_z = nil, box_r = nil, box_fn = nil,
+        fx_box_x = nil, fx_box_y = nil, fx_box_z = nil, fx_box_r = nil, fx_box_fn = nil,
+        -- 2.8.9 FX dirty signature / idle sleep / retry backoff
+        fx_sig = {},
+        last_fx_n = -1,
+        fx_dirty = true,
+        fx_last_upload = nil,
+        fx_fail_at = nil,
+        fx_fail_n = 0,
+        main_fail_at = nil,
+        main_fail_n = 0,
+        -- 2.8.9 lightweight counters for CFG.debug_log 10s perf line
+        stat_uploads = 0,
+        stat_bounds = 0,
+        stat_skips = 0,
     }
 
     local function pack_rgb(col)
@@ -202,6 +232,7 @@ do
     end
 
     local function hide(PM, sr)
+        st.box_fn = nil
         if not st.shown or not st.mesh then return end
         if PM == nil then PM = pick_ns(sr, 'ProceduralMesh') end
         local fn = member(PM, 'set_visibility')
@@ -215,6 +246,10 @@ do
 
     local function hide_fx(PM)
         st.fx_live = false
+        st.fx_dirty = true
+        st.fx_box_fn = nil
+        st.last_fx_n = -1
+        st.fx_last_upload = nil
         if not st.fx_shown or not st.fx_mesh then return end
         local fn = member(PM, 'set_visibility')
         if callable(fn) then
@@ -244,6 +279,18 @@ do
     function S3.strikes_live()
         return st.fx_mesh ~= nil and st.fx_shown == true and st.fx_live == true and not st.fx_failed
             and (tonumber(st.strike_fx) or 0) >= 1
+    end
+
+    -- Lightweight perf counters for CFG.debug_log 10s line:
+    -- returns uploads, bounds, skips as plain numbers; S3.stats(true) reads and clears them.
+    function S3.stats(reset)
+        local u = st.stat_uploads or 0
+        local b = st.stat_bounds or 0
+        local sk = st.stat_skips or 0
+        if reset then
+            st.stat_uploads, st.stat_bounds, st.stat_skips = 0, 0, 0
+        end
+        return u, b, sk
     end
 
     S3.has_native_api = has_native_api
@@ -278,6 +325,55 @@ do
         return fv
     end
 
+    -- Flat scalar signature of the active FX slots: (x, y, z, width, mode, strength, packedRGB).
+    -- Coordinates/width tolerance 0.02, strength tolerance 0.03, mode & RGB exact.
+    local function fx_sig_differs(q, n)
+        if n ~= st.last_fx_n then return true end
+        local sig = st.fx_sig
+        for i = 1, n do
+            local e = q[i]
+            if not e then return true end
+            local k = (i - 1) * 7
+            local x = e.x or 0
+            local y = e.y or 0
+            local z = e.z or 0
+            local w = e.width or 0
+            local mo = e.mode or -35
+            local s = e.strength or 0
+            local h = pack_rgb(e.col)
+            if abs(x - (sig[k + 1] or 1e9)) >= 0.02
+                or abs(y - (sig[k + 2] or 1e9)) >= 0.02
+                or abs(z - (sig[k + 3] or 1e9)) >= 0.02
+                or abs(w - (sig[k + 4] or 1e9)) >= 0.02
+                or mo ~= sig[k + 5]
+                or abs(s - (sig[k + 6] or 1e9)) >= 0.03
+                or h ~= sig[k + 7] then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function fx_sig_store(q, n)
+        local sig = st.fx_sig
+        local k = 0
+        for i = 1, n do
+            local e = q[i]
+            if e then
+                sig[k + 1] = e.x or 0
+                sig[k + 2] = e.y or 0
+                sig[k + 3] = e.z or 0
+                sig[k + 4] = e.width or 0
+                sig[k + 5] = e.mode or -35
+                sig[k + 6] = e.strength or 0
+                sig[k + 7] = pack_rgb(e.col)
+                k = k + 7
+            end
+        end
+        for i = k + 1, #sig do sig[i] = nil end
+        st.last_fx_n = n
+    end
+
     function S3.build_fx_quads(state, now)
         local q = st.fx_quads
         local n = 0
@@ -285,15 +381,18 @@ do
         local op = max(0, min(1, tonumber(CFG.pulse_alpha) or 1.0))
         if op <= 0.01 then st.fx_count = 0; return q, 0 end
         local p_state = M3.pulse and M3.pulse.state and M3.pulse.state()
+        local low = (CFG.perf_preset == 'low')
+        local ring_cap = low and 4 or 8
+        local pillar_cap = low and 4 or 8
 
-        -- (1) Mode 0.01: 3D ground-clamped lock rings under up to 8 scanned enemies
+        -- (1) Mode 0.01: 3D ground-clamped lock rings under up to 8 scanned enemies (4 in low preset)
         if CFG.pulse_3d_rings ~= false then
             local list = (type(state.pulse_entities) == 'table' and state.pulse_entities)
                 or (p_state and p_state.entities)
             if type(list) == 'table' then
                 local r_cnt = 0
                 for i = 1, #list do
-                    if r_cnt >= 8 or n >= S3.MAX_FX_QUADS then break end
+                    if r_cnt >= ring_cap or n >= S3.MAX_FX_QUADS then break end
                     local e = list[i]
                     if type(e) == 'table' and tonumber(e.x) and tonumber(e.y)
                         and (not e.t or (now - e.t) < 2.6) then
@@ -313,11 +412,11 @@ do
             end
         end
 
-        -- (2) Mode -20: 3D vertical holo pillars (Jammer center, Extraction, Q-marks)
+        -- (2) Mode -20: 3D vertical holo pillars (Jammer center, Extraction, Q-marks) (4 in low preset)
         if CFG.holo_pillars ~= false then
             local p_cnt = 0
             local function push_pillar(px, py, pz, col, w)
-                if p_cnt >= 8 or n >= S3.MAX_FX_QUADS then return end
+                if p_cnt >= pillar_cap or n >= S3.MAX_FX_QUADS then return end
                 px, py = tonumber(px), tonumber(py)
                 if not (px and py) then return end
                 n = n + 1; p_cnt = p_cnt + 1
@@ -457,6 +556,15 @@ do
         st.fx_live = false
         st.shown, st.active, st.last_radius = false, false, -1
         st.strike_fx = 0
+        -- 2.8.9 clear bounds caches, dirty snapshot and retry state
+        st.box_x, st.box_y, st.box_z, st.box_r, st.box_fn = nil, nil, nil, nil, nil
+        st.fx_box_x, st.fx_box_y, st.fx_box_z, st.fx_box_r, st.fx_box_fn = nil, nil, nil, nil, nil
+        st.fx_sig = {}
+        st.last_fx_n = -1
+        st.fx_dirty = true
+        st.fx_last_upload = nil
+        st.fx_fail_at, st.fx_fail_n = nil, 0
+        st.main_fail_at, st.main_fail_n = nil, 0
     end
 
     function S3.stop()
@@ -496,6 +604,14 @@ do
     local function create(sr, world, PM, RB, W, V3)
         fill_quad(0, 0, 0, -35)
         st.world = world
+        st.box_fn = nil
+        st.fx_box_fn = nil
+        st.shown, st.fx_shown = false, false
+        st.fx_dirty = true
+        st.last_fx_n = -1
+        st.fx_last_upload = nil
+        st.fx_fail_at, st.fx_fail_n = nil, 0
+        st.main_fail_at, st.main_fail_n = nil, 0
 
         local host = W.spawn_unit(world, S3.HOST_UNIT, V3(0, 0, 0))
         if not host then error('scan3d: host unit unavailable') end
@@ -580,34 +696,50 @@ do
         return true
     end
 
+    local function vec3_xyz(t)
+        if type(t) ~= 'table' then return nil end
+        local x = tonumber(t.x or t[1])
+        local y = tonumber(t.y or t[2])
+        local z = tonumber(t.z or t[3])
+        if x and y and z then return x, y, z end
+        return nil
+    end
+
+    -- Camera pose resolution order (2.8.9):
+    --   1) state.cam_pos passed by caller
+    --   2) M3.active_cam_pos cached by M.get_camera()
+    --   3) st.centre locked at wave start
+    --   4) last-resort units_by_resource('core/units/camera') probe
     local function read_cam_xyz(sr, cam_pos, world, W, V3)
-        if type(cam_pos) == 'table' then
-            local x = tonumber(cam_pos.x or cam_pos[1])
-            local y = tonumber(cam_pos.y or cam_pos[2])
-            local z = tonumber(cam_pos.z or cam_pos[3])
-            if x and y and z then return x, y, z end
-        end
+        local x, y, z = vec3_xyz(cam_pos)
+        if x then return x, y, z end
+        x, y, z = vec3_xyz(M3.active_cam_pos)
+        if x then return x, y, z end
+        if st.centre then return st.centre[1], st.centre[2], st.centre[3] end
         local Unit = pick_ns(sr, 'Unit')
-        if W ~= nil and is_ns(W) and callable(member(W, 'units_by_resource'))
-            and Unit ~= nil and is_ns(Unit) and callable(member(Unit, 'world_position')) and world then
-            local oku, units = pcall(function() return W.units_by_resource(world, S3.HOST_UNIT) end)
-            if oku and type(units) == 'table' then
-                for _, cu in pairs(units) do
-                    local okp, p = pcall(function() return Unit.world_position(cu, 1) end)
-                    if okp and p then
-                        if V3 ~= nil and callable(member(V3, 'to_elements')) then
-                            local oke, ex, ey, ez = pcall(function() return V3.to_elements(p) end)
-                            if oke and tonumber(ex) then return ex, ey, ez end
+        local ub = member(W, 'units_by_resource')
+        local wp = member(Unit, 'world_position')
+        if W ~= nil and is_ns(W) and callable(ub) and world then
+            if Unit ~= nil and is_ns(Unit) and callable(wp) then
+                local oku, units = pcall(ub, world, S3.HOST_UNIT)
+                if oku and type(units) == 'table' then
+                    for _, cu in pairs(units) do
+                        local okp, p = pcall(wp, cu, 1)
+                        if okp and p then
+                            local te = member(V3, 'to_elements')
+                            if V3 ~= nil and callable(te) then
+                                local oke, ex, ey, ez = pcall(te, p)
+                                if oke and tonumber(ex) then return ex, ey, ez end
+                            end
+                            if type(p) == 'table' and tonumber(p.x or p[1]) then
+                                return tonumber(p.x or p[1]), tonumber(p.y or p[2]), tonumber(p.z or p[3])
+                            end
                         end
-                        if type(p) == 'table' and tonumber(p.x or p[1]) then
-                            return tonumber(p.x or p[1]), tonumber(p.y or p[2]), tonumber(p.z or p[3])
-                        end
+                        break
                     end
-                    break
                 end
             end
         end
-        if st.centre then return st.centre[1], st.centre[2], st.centre[3] end
         return nil
     end
 
@@ -618,6 +750,7 @@ do
         local world = state.world
         local log_fn = M3.scan3d_log
         local api_ok, PM, RB, W, V3, diag = has_native_api(sr)
+        local low = (CFG.perf_preset == 'low')
 
         -- Mirror Pulse wave trigger seamlessly if Pulse fired externally (e.g. manual_trigger)
         local p_wave = state.pulse_wave_t0 or (M3.pulse and M3.pulse.state and M3.pulse.state().wave_t0)
@@ -686,6 +819,23 @@ do
 
         local fx_q, fx_n = S3.build_fx_quads(state, now)
 
+        -- World switch invalidates meshes/buffers regardless of current activity.
+        if st.mesh and st.world ~= world then
+            S3.drop(false, sr)
+        end
+
+        -- 2.8.9 idle sleep: no wave, no FX quads, nothing currently visible -> zero native calls.
+        if radius <= 0 and fx_n == 0 and not st.shown and not st.fx_shown then
+            st.active = false
+            st.fx_live = false
+            if st.last_radius > 0 then
+                fill_quad(0, 0, 0, -35)
+                st.last_radius = -1
+            end
+            st.stat_skips = (st.stat_skips or 0) + 1
+            return false
+        end
+
         if radius <= 0 then
             st.active = false
             if st.shown or st.last_radius > 0 then
@@ -694,19 +844,17 @@ do
                     local upd = member(RB, 'update_buffer')
                     if callable(upd) then
                         pcall(upd, st.vb, member(RB, 'RB_FLOAT_COMPONENT'), st.v)
+                        st.stat_uploads = (st.stat_uploads or 0) + 1
                     end
                 end
                 st.last_radius = -1
                 hide(PM, sr)
+                st.box_fn = nil
             end
-            if fx_n == 0 or not st.fx_mesh or st.fx_failed or not api_ok or not world then
+            if fx_n == 0 then
                 hide_fx(PM)
                 return false
             end
-        end
-
-        if st.mesh and st.world ~= world then
-            S3.drop(false, sr)
         end
 
         if not st.mesh then
@@ -731,13 +879,8 @@ do
             end
         end
 
-        -- Lock centre on first active frame if missing (me_pos -> cam_pos fallback)
-        if not st.centre and type(state.me_pos) == 'table' then
-            local mx = tonumber(state.me_pos.x or state.me_pos[1])
-            local my = tonumber(state.me_pos.y or state.me_pos[2])
-            local mz = tonumber(state.me_pos.z or state.me_pos[3])
-            if mx and my and mz then st.centre = { mx, my, mz } end
-        end
+        -- Camera pose first (state.cam_pos -> M3.active_cam_pos -> st.centre -> unit probe),
+        -- so a cached active camera always wins over the wave-centre fallback.
         local cx, cy, cz = read_cam_xyz(sr, state.cam_pos, world, W, V3)
         if not cx then
             st.active = false
@@ -745,66 +888,180 @@ do
             hide_fx(PM)
             return false
         end
-        if not st.centre then st.centre = { cx, cy, cz } end
-        local ctr = st.centre
-
-        -- Gentle fade in/out curve near origin and max reach
-        local base_str = max(0.5, min(8.0, tonumber(CFG.pulse_3d_strength) or S3.STRENGTH))
-        local k = max(0, min(1, radius / S3.REACH))
-        local env = min(1, k * 6.0) * min(1, (1 - k) * 3.2)
-        local strength = max(0.05, base_str * (tonumber(st.gain) or 1.0) * env * op)
-        if not st.logged_trigger and type(log_fn) == 'function' then
-            st.logged_trigger = true
-            pcall(log_fn, string.format('scan3d: first trigger centre=(%.1f,%.1f,%.1f) reach=%.1f strength=%.2f width=%.2f gain=%.2f',
-                ctr[1], ctr[2], ctr[3], S3.REACH, base_str, S3.WIDTH, tonumber(st.gain) or 1.0))
+        -- Lock centre on first active frame if missing (me_pos -> camera fallback)
+        if not st.centre then
+            if type(state.me_pos) == 'table' then
+                local mx = tonumber(state.me_pos.x or state.me_pos[1])
+                local my = tonumber(state.me_pos.y or state.me_pos[2])
+                local mz = tonumber(state.me_pos.z or state.me_pos[3])
+                if mx and my and mz then st.centre = { mx, my, mz } end
+            end
+            if not st.centre then st.centre = { cx, cy, cz } end
         end
-        fill_quad(ctr[1], ctr[2], ctr[3], radius, st.colour or S3.COLOUR, S3.WIDTH, strength, S3.REACH)
+        local ctr = st.centre
 
         local b = S3.BOX
         local did_any = false
 
+        -- Main scan wave: smooth, one update_buffer per active frame, bounds cached unless
+        -- mesh hidden / native fn changed / camera moved > 1.5m / box radius changed.
         if radius > 0 then
-            local upd = member(RB, 'update_buffer')
-            local set_bb = member(PM, 'set_bounding_box')
-            local set_vis = member(PM, 'set_visibility')
-            local okv, resv = pcall(upd, st.vb, member(RB, 'RB_FLOAT_COMPONENT'), st.v)
-            if okv and resv ~= false then
-                local okb, resb = pcall(set_bb, st.mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
-                if okb and resb ~= false then
-                    if not st.shown then
-                        local oks, ress = pcall(set_vis, st.mesh, member(PM, 'MO_VIEWPORT_CONTEXT'), true)
-                        if oks and ress ~= false then st.shown = true end
-                    end
-                    st.active = st.shown
-                    st.last_radius = radius
-                    did_any = st.shown
-                end
+            -- Gentle fade in/out curve near origin and max reach
+            local base_str = max(0.5, min(8.0, tonumber(CFG.pulse_3d_strength) or S3.STRENGTH))
+            local k = max(0, min(1, radius / S3.REACH))
+            local env = min(1, k * 6.0) * min(1, (1 - k) * 3.2)
+            local strength = max(0.05, base_str * (tonumber(st.gain) or 1.0) * env * op)
+            if not st.logged_trigger and type(log_fn) == 'function' then
+                st.logged_trigger = true
+                pcall(log_fn, string.format('scan3d: first trigger centre=(%.1f,%.1f,%.1f) reach=%.1f strength=%.2f width=%.2f gain=%.2f',
+                    ctr[1], ctr[2], ctr[3], S3.REACH, base_str, S3.WIDTH, tonumber(st.gain) or 1.0))
             end
-        end
+            fill_quad(ctr[1], ctr[2], ctr[3], radius, st.colour or S3.COLOUR, S3.WIDTH, strength, S3.REACH)
 
-        -- Update 0-extra-byte secondary FX mesh (mode 0.01 ground rings + mode -20 vertical pillars
-        -- + mode 0.01 TD2 amber-orange strike landing rings)
-        if st.fx_mesh and not st.fx_failed then
-            if fx_n > 0 then
-                fill_fx_buffer(fx_q, fx_n, now)
+            local main_backoff = st.main_fail_at and (st.main_fail_n or 0) >= 3
+                and (now - st.main_fail_at) < FX_RETRY_SEC
+            if not main_backoff then
                 local upd = member(RB, 'update_buffer')
                 local set_bb = member(PM, 'set_bounding_box')
                 local set_vis = member(PM, 'set_visibility')
-                local okfv, resfv = pcall(upd, st.fx_vb, member(RB, 'RB_FLOAT_COMPONENT'), st.fx_v)
-                local okfb, resfb = okfv and resfv ~= false
-                    and pcall(set_bb, st.fx_mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
-                if okfb and resfb ~= false then
-                    if not st.fx_shown then
-                        local okfs, resfs = pcall(set_vis, st.fx_mesh, member(PM, 'MO_VIEWPORT_CONTEXT'), true)
-                        if okfs and resfs ~= false then st.fx_shown = true end
+                local okv, resv = pcall(upd, st.vb, member(RB, 'RB_FLOAT_COMPONENT'), st.v)
+                st.stat_uploads = (st.stat_uploads or 0) + 1
+                if okv and resv ~= false then
+                    local need_bb = (not st.shown) or (set_bb ~= st.box_fn)
+                        or abs(cx - (st.box_x or -1e9)) > 1.5
+                        or abs(cy - (st.box_y or -1e9)) > 1.5
+                        or abs(cz - (st.box_z or -1e9)) > 1.5
+                        or st.box_r ~= b
+                    local bounds_ok = true
+                    if need_bb then
+                        local okb, resb = pcall(set_bb, st.mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
+                        st.stat_bounds = (st.stat_bounds or 0) + 1
+                        if okb and resb ~= false then
+                            st.box_x, st.box_y, st.box_z, st.box_r, st.box_fn = cx, cy, cz, b, set_bb
+                        else
+                            st.box_fn = nil
+                            bounds_ok = false
+                        end
                     end
-                    st.fx_live = st.fx_shown
-                    did_any = did_any or st.fx_shown
+                    if bounds_ok then
+                        local vis_fail = false
+                        if not st.shown then
+                            local oks, ress = pcall(set_vis, st.mesh, member(PM, 'MO_VIEWPORT_CONTEXT'), true)
+                            if oks and ress ~= false then
+                                st.shown = true
+                            else
+                                st.box_fn = nil
+                                vis_fail = true
+                            end
+                        end
+                        st.active = st.shown
+                        if st.shown then
+                            st.last_radius = radius
+                            st.main_fail_n, st.main_fail_at = 0, nil
+                            did_any = true
+                        elseif vis_fail then
+                            st.main_fail_n = (st.main_fail_n or 0) + 1
+                            if st.main_fail_n >= 3 then st.main_fail_at = now end
+                        end
+                    else
+                        st.active = false
+                        st.main_fail_n = (st.main_fail_n or 0) + 1
+                        if st.main_fail_n >= 3 then st.main_fail_at = now end
+                    end
                 else
-                    st.fx_live = false
+                    st.box_fn = nil
+                    st.active = false
+                    st.main_fail_n = (st.main_fail_n or 0) + 1
+                    if st.main_fail_n >= 3 then st.main_fail_at = now end
+                end
+            end
+            if main_backoff and st.shown then did_any = true end
+        end
+
+        -- 2.8.9 secondary FX mesh: dirty-signature detection + idle keepalive sleep.
+        -- Static quads (same count, all slots within tolerance, already shown) skip
+        -- fill_fx_buffer / update_buffer / set_bounding_box entirely until the low-frequency
+        -- keepalive (1/10s balanced, 1/15s low) is due or content/camera changes.
+        if st.fx_mesh and not st.fx_failed then
+            if fx_n > 0 then
+                local fx_changed = fx_sig_differs(fx_q, fx_n)
+                local fx_count_changed = (fx_n ~= st.last_fx_n)
+                local fx_cam_moved = st.fx_shown and (
+                    (st.fx_box_fn == nil)
+                    or abs(cx - (st.fx_box_x or -1e9)) > 1.5
+                    or abs(cy - (st.fx_box_y or -1e9)) > 1.5
+                    or abs(cz - (st.fx_box_z or -1e9)) > 1.5
+                    or st.fx_box_r ~= b)
+                local keepalive = low and FX_KEEPALIVE_LOW or FX_KEEPALIVE_BAL
+                local forced = (not st.fx_shown) or st.fx_dirty or fx_count_changed or (st.fx_last_upload == nil)
+                local idle_due = (not forced) and (not fx_changed)
+                    and ((now - st.fx_last_upload) >= keepalive)
+                local want = forced or fx_changed or idle_due or fx_cam_moved
+                if want and low and st.fx_shown and not st.fx_dirty and not fx_count_changed
+                    and st.fx_last_upload and (now - st.fx_last_upload) < FX_MIN_INTERVAL_LOW then
+                    want = false
+                end
+                local fx_backoff = st.fx_fail_at and (st.fx_fail_n or 0) >= 3
+                    and (now - st.fx_fail_at) < FX_RETRY_SEC
+                if want and fx_backoff then want = false end
+
+                if want then
+                    fill_fx_buffer(fx_q, fx_n, now)
+                    local upd = member(RB, 'update_buffer')
+                    local set_bb = member(PM, 'set_bounding_box')
+                    local set_vis = member(PM, 'set_visibility')
+                    local okv, resv = pcall(upd, st.fx_vb, member(RB, 'RB_FLOAT_COMPONENT'), st.fx_v)
+                    st.stat_uploads = (st.stat_uploads or 0) + 1
+                    local ok_all = okv and resv ~= false
+                    if ok_all then
+                        local need_bb = (not st.fx_shown) or (set_bb ~= st.fx_box_fn)
+                            or abs(cx - (st.fx_box_x or -1e9)) > 1.5
+                            or abs(cy - (st.fx_box_y or -1e9)) > 1.5
+                            or abs(cz - (st.fx_box_z or -1e9)) > 1.5
+                            or st.fx_box_r ~= b
+                        if need_bb then
+                            local okb, resb = pcall(set_bb, st.fx_mesh, V3(cx - b, cy - b, cz - b), V3(cx + b, cy + b, cz + b))
+                            st.stat_bounds = (st.stat_bounds or 0) + 1
+                            if okb and resb ~= false then
+                                st.fx_box_x, st.fx_box_y, st.fx_box_z, st.fx_box_r, st.fx_box_fn = cx, cy, cz, b, set_bb
+                            else
+                                st.fx_box_fn = nil
+                                ok_all = false
+                            end
+                        end
+                    end
+                    if ok_all and not st.fx_shown then
+                        local okfs, resfs = pcall(set_vis, st.fx_mesh, member(PM, 'MO_VIEWPORT_CONTEXT'), true)
+                        if okfs and resfs ~= false then
+                            st.fx_shown = true
+                        else
+                            st.fx_box_fn = nil
+                            ok_all = false
+                        end
+                    end
+                    if ok_all then
+                        st.fx_live = st.fx_shown
+                        st.fx_dirty = false
+                        st.fx_last_upload = now
+                        st.fx_fail_at, st.fx_fail_n = nil, 0
+                        fx_sig_store(fx_q, fx_n)
+                        if st.fx_shown then did_any = true end
+                    else
+                        st.fx_dirty = true
+                        st.fx_box_fn = nil
+                        st.fx_live = false
+                        st.fx_fail_n = (st.fx_fail_n or 0) + 1
+                        if st.fx_fail_n >= 3 then st.fx_fail_at = now end
+                    end
+                else
+                    st.stat_skips = (st.stat_skips or 0) + 1
+                    st.fx_live = st.fx_shown
+                    if st.fx_shown then did_any = true end
                 end
             elseif st.fx_shown then
                 hide_fx(PM)
+                st.fx_dirty = true
+            else
                 st.fx_live = false
             end
         else
