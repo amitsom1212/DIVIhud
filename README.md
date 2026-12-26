@@ -12,10 +12,14 @@ Built for **pure Lua 5.1**, **MDL3.6**, and **HD2 Data Hub 0.7.5** (zero FFI, ze
 
 ## Downloads
 
-- **GitHub Releases (this repo)**: **`DIVIhud-2.8.8.zip`** — latest release (**Borda Medium** edition), with the authorized **`scan_root` 3D world-space holographic scan wave**, **3-wave pulse sequence**, **punchy hit/kill feedback**, unified display numerals, and **upper-right safe-zone damage stack**.
-- **NexusMods / AyakaMods**: **`DIVIhud-2.8.8-public.zip`** — Public **SIL OFL 1.1 (`Rajdhani`)** open-licensed font edition (defaults to pure English, switchable in-game to Bilingual EN+ZH or Chinese).
+- **GitHub Releases (this repo)**: **`DIVIhud-2.8.9.zip`** — latest release (**Borda Medium** edition), adding deep runtime performance optimizations (cached active camera validation, 4-point pinhole compass basis & zero-alloc clipping, `scan3d` dirty/bounds caching & idle sleep, zero-closure vector reads, combat GC polish, and optional `Low Overhead` preset) on top of the `2.8.8` visual suite.
+- **NexusMods / AyakaMods**: **`DIVIhud-2.8.9-public.zip`** — Public **SIL OFL 1.1 (`Rajdhani`)** open-licensed font edition (defaults to pure English, switchable in-game to Bilingual EN+ZH or Chinese).
 
 ---
+
+## What's New in 2.8.9
+
+- **Deep Performance Optimization (Zero Visual Regression)** — Decoupled per-frame camera pose validation from enumerating all ~41 `core/units/camera` units, upgraded `Arc.draw_compass` to a reusable 4-point pinhole basis (52 -> 4 `world_to_screen` calls, 0 stationary) with zero-alloc segment clipping, eliminated duplicate camera queries and idle GPU uploads in `scan3d`, removed hot-path closure `pcall`s and combat full `collectgarbage('collect')` hitches, and added optional **Performance Preset (`Balanced` / `Low Overhead`)** plus lightweight 10s `debug_log` perf telemetry.
 
 ## What's New in 2.8.x → 2.8.8
 
@@ -37,7 +41,7 @@ Built for **pure Lua 5.1**, **MDL3.6**, and **HD2 Data Hub 0.7.5** (zero FFI, ze
 ## Requirements & Installation
 
 1. Install **[MDL3.6 Preview](https://github.com/Zer0TheObserver/MDL3-preview/releases/tag/A8FQ)** *(includes **HD2 Data Hub 0.7.5**)* at highest priority. Remove or disable any older `MDL3 3.0` package first.
-2. Download `DIVIhud-2.8.8.zip` from [Releases](https://github.com/amitsom1212/DIVIhud/releases/tag/v2.8.8) and import it into Arsenal (disable older `DivisionHUD` versions first).
+2. Download `DIVIhud-2.8.9.zip` from [Releases](https://github.com/amitsom1212/DIVIhud/releases) and import it into Arsenal (disable older `DivisionHUD` versions first).
 3. Enable `Division HUD` and deploy.
 4. Configure everything in-game under **ESC → MDL3.6 Settings → DIVIhud**.
 

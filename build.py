@@ -1,4 +1,4 @@
-"""Build Arsenal ZIPs for DIVIhud 2.8.8 (unified display numerals, upper-right damage column safe zone & @Ahkmenrah attribution)."""
+"""Build Arsenal ZIPs for DIVIhud 2.8.9 (deep performance optimization: camera handle cache, zero-closure vec reads, scan3d dirty/bounds cache, compass 4-pt pinhole basis & Low Overhead preset)."""
 import argparse
 import hashlib
 import importlib.util
@@ -17,8 +17,8 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.8.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.8-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.9.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.9-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
@@ -29,7 +29,7 @@ HOLOHUD_PATCH0 = get_path(
 )
 SCAN3D_MATERIAL_ID = 0x1A546173117E32AD  # content/HolographicHUD/material/scan_root (authorized 2026-12-24 by Ahkmenrah)
 MOD = "mods/local/division_hud"
-VERSION = "2.8.8"
+VERSION = "2.8.9"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -256,7 +256,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     if scan3d_res is not None:
         patched, gpu = append_extra_resources(patched, gpu, [scan3d_res])
     manifest = json.loads(base["manifest.json"])
-    manifest["Version"] += 22
+    manifest["Version"] += 23
     mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
     holo_auth_bytes = (ROOT / "licenses" / "HolographicHUD-scan-shader-AUTH.txt").read_bytes()
     if profile == "ofl":
@@ -280,6 +280,22 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
         )
         changelog_en = (
             f"# {VERSION} (DIVIhud Public)\n\n"
+            "- **[P0 Perf] Decoupled Active Camera Validation**: `M.get_camera()` now validates the cached camera "
+            "handle via 1x `World.debug_camera_pose` + 1x `Camera.world_pose` per frame (zero `units_by_resource` "
+            "and zero 41-camera enumeration on steady frames; rescans only on world change, pose mismatch, or 1.0s check).\n"
+            "- **[P0 Perf] Compass 4-Point Pinhole Basis & Zero-Alloc Clipping**: `Arc.draw_compass` projects via "
+            "a reusable 4-point pinhole basis (52 -> 4 `world_to_screen` calls, 0 on stationary frames) with precomputed "
+            "trig tables; `stroke_seg` skips `clip_line` table allocation whenever segments do not intersect HUD panels.\n"
+            "- **[P0 Perf] `scan3d` Dirty/Bounds Cache & Idle Sleep**: Reuses `M.get_camera()` position (eliminates "
+            "secondary `units_by_resource` lookup), caches primary/FX bounding boxes, skips unchanged FX buffer uploads, "
+            "and sleeps with 0 GPU uploads when no wave or FX quads are active.\n"
+            "- **[P1 Perf] Zero-Closure Reads, GC Polish & Low Overhead Preset**: Replaced hot-path closure `pcall`s "
+            "with direct table reads / named helpers, removed combat full `collectgarbage('collect')` hitches, "
+            "skipped disabled-feature loops, added optional 10s perf stats under `debug_log`, and added "
+            "`Performance Preset` (`Balanced` / `Low Overhead`).\n"
+            "- Architectural optimization patterns independently rewritten in pure Lua 5.1; thanks to "
+            "**@Ahkmenrah** (HolographicHUD) for open design inspiration and `scan_root` shader authorization.\n\n"
+            "# 2.8.8 (DIVIhud Public)\n\n"
             "- **[P1] Unified Display Numerals (Rangefinder & Threat Banner)**: Rangefinder distance now renders cleanly as "
             "`18.2M` via `Waist.glyph` (`Rajdhani` in Public Edition) with automatic clearance from the top backpack rail "
             "end-cap; threat banner `%02d` counter now uses `Waist.glyph` centered seamlessly between localized words.\n"
@@ -445,19 +461,23 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     else:
         manifest["Name"] = f"DIVIhud {VERSION} (MDL3)"
         manifest["Description"] = (
-            "TD2 动态细节与 3D 全息扫描精修版（纯 Lua 5.1 + MITNC-1.0）："
-            "友伤误判热修禁用、石焚器图标分离、P0 固定矩形防重建 + same_pixels 早退 + 熔断/复活守卫、"
-            "五级命中叉（击杀 1.38x 弹收/0.40s 余晖/白橙爆闪/0.18s 冲击环、#E6BE52 菱形弱点、0.06s 爆头白闪）、"
-            "右上安全区四色伤害列（避开主 HUD 与右上任务栏）、测距仪与威胁横幅数字统一显示字体、"
-            "加粗脚底罗盘（2.6/3.4/4.2*s）、3 轮连扫 3D 琥珀橙全息脉冲波与 0.22s 中心冲击弧、"
-            "世界相机精确绑定（debug_camera_pose + Y 轴翻转 + 渲染帧缓存）、D.strikes() 落点扫描圈与抛物线估算，"
-            "音频 183 条 / 170 字幕。"
-            "特别鸣谢 @Ahkmenrah（HolographicHUD，https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0）授权 `scan_root` 3D 扫描着色器并提供技术参考。"
+            "TD2 动态细节、3D 全息扫描与深度性能优化版（纯 Lua 5.1 + MITNC-1.0）："
+            "友伤误判热修禁用、石焚器图标分离、活跃相机句柄轻校验（告别每帧扫 41 相机）、"
+            "零闭包向量取值与 `arc` 零分配裁剪/罗盘 4 点针孔基底缓存、`scan3d` 去重查相机与脏检查/空闲休眠、"
+            "移除局内强制全量 GC、新增「性能预设（平衡/低开销）」与 `debug_log` 10s 性能统计；"
+            "保持 `2.8.8` 全部已验收视觉与 183 条音频 / 170 字幕不变。"
+            "鸣谢 @Ahkmenrah（HolographicHUD，https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0）授权 `scan_root` 着色器及提供架构参考。"
             "需要 MDL3.6 3.6.0-dev.1 和 HD2 Data Hub 0.7.5。"
         )
-        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · 3D全息扫描波 / 统一显示字体 / 右上安全伤害列 / 183条SHD音频 / MITNC-1.0"
+        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · 深度性能优化 / 低开销预设 / 3D全息扫描波 / 183条SHD音频 / MITNC-1.0"
         changelog_zh = (
             f"# {VERSION} (DIVIhud)\n\n"
+            "深度性能优化版（洁净室重写，保持 `2.8.8` 全部已验收视觉与功能默认零回退）：\n"
+            "- **[P0] 活跃相机句柄轻校验**：`M.get_camera()` 将“校验已缓存句柄实时姿态”与“重扫 41 个相机列表”彻底解耦，平时每帧仅 1 次 `debug_camera_pose` + 1 次 `Camera.world_pose`（零 `units_by_resource`、零滞后），仅切世界/失效/1.0s 兜底才重扫。\n"
+            "- **[P0] 罗盘 4 点针孔基底 + `arc` 零分配裁剪**：脚底罗盘从每帧 52 次 `world_to_screen` 压至最多 4 次（静止帧 0 次），预计算三角函数表；`stroke_seg` 无交集快速直绘并复用裁剪缓冲，砍掉热路径表分配。\n"
+            "- **[P0] `scan3d` 去重复查相机 + `bounds` 缓存 + 脏检查/空闲休眠**：复用 `M.get_camera()` 坐标，消除二次 `units_by_resource`；静止光柱/未变 FX 跳过上传，空闲时 0 次 `update_buffer` / `set_bounding_box`。\n"
+            "- **[P1] 零闭包读取、GC 优化与「性能预设」**：高频向量取值改用零闭包直读/命名函数；移除局内突刺式强制 `collectgarbage('collect')`；关闭功能彻底零采样；新增「性能预设（平衡 / 低开销 High FPS）」及 `debug_log` 10s 性能日志统计。\n\n"
+            "# 2.8.8 (DIVIhud)\n\n"
             "发版前最终微调（基于实机已验收的 `2.8.7`）：\n"
             "- **[P1] 距离预测（测距仪）与威胁横幅数字字体统一**：测距仪统一改用 `Waist.glyph` 显示简洁 `18.2M`（自用版自动呈现 Borda Medium，公开版为 Rajdhani），并动态避让顶部背包白条左端帽；威胁横幅中文/双语模式下保留 `侦测到` 与 `个威胁`，将中间 `%02d` 拆出用 `Waist.glyph` 绘制并三段总宽精确居中。\n"
             "- **[P1] 伤害计数列移至右上安全区**：`layout='column'` 默认锚点移至屏幕右上偏下（`sw*0.80` / `sh*0.54`，左下原点），既严格远离主 HUD 腰挂面板与威胁横幅，又夹持在最右上角原生任务目标框 / FPS 面板之下（`yt >= 152*s`）。\n"

@@ -130,6 +130,7 @@ local CFG = {
     holo_pillars = true,
     rangefinder = true,
     ground_compass = true,
+    perf_preset = 'balanced', -- 'balanced' (default full refresh) | 'low' (High FPS: 30Hz decor, fewer scan3d fx)
     warn_badge = true,
     stim_blue_dur = 4.0,
     landmarks = true,
@@ -2235,32 +2236,60 @@ function M3.arc_draw(state, g)
     if not has_strikes and not arc_data and not do_compass then return end
 
     local s = g and g.s or M3.s or 1
-    local obs = {}
+    local proj = state.project_fn or M3.project_fn
+    if not proj then
+        if not M3._noop_proj then M3._noop_proj = function() return nil end end
+        proj = M3._noop_proj
+    end
+    local obs = M3._arc_obs
+    if not obs then obs = { { x = 0, y = 0, w = 0, h = 0 }, { x = 0, y = 0, w = 0, h = 0 } }; M3._arc_obs = obs end
+    local on = 0
     if g then
         local top_y = g.mode and (g.y - 38 * s) or g.y
-        obs[#obs + 1] = { x = g.x, y = top_y, w = g.total_w, h = g.bottom - top_y }
+        on = 1
+        local o1 = obs[1]; if not o1 then o1 = {}; obs[1] = o1 end
+        o1.x, o1.y, o1.w, o1.h = g.x, top_y, g.total_w, g.bottom - top_y
         if state.caption and state.caption.alpha and state.caption.alpha > 0.01 then
             local cw = math.max(g.total_w, 340 * s)
-            obs[#obs + 1] = { x = g.x + g.total_w - cw, y = g.bottom + 4 * s, w = cw, h = 58 * s }
+            on = 2
+            local o2 = obs[2]; if not o2 then o2 = {}; obs[2] = o2 end
+            o2.x, o2.y, o2.w, o2.h = g.x + g.total_w - cw, g.bottom + 4 * s, cw, 58 * s
         end
     end
+    for i = #obs, on + 1, -1 do obs[i] = nil end
 
-    local proj = state.project_fn or M3.project_fn or (function() return nil end)
-    local ctx = {
-        line = line,
-        rect = rect,
-        glyph = Waist.glyph,
-        label = function(str, lx, ly, sz, c, a, align, mw)
+    if not M3._arc_label_fn then
+        M3._arc_label_fn = function(str, lx, ly, sz, c, a, align, mw)
             text(str, lx, ly, mw and fit_size(str, sz, mw, sz) or sz, c, a, align)
-        end,
-        caution_img = function(cx, cy, cw, ch, c, a)
+        end
+        M3._arc_caution_fn = function(cx, cy, cw, ch, c, a)
             Materials.paint('td2_caution', cx, cy, cw, ch, c, a)
-        end,
-        project = proj,
-        scan3d_strikes_live = (M3.scan3d and type(M3.scan3d.strikes_live) == 'function' and M3.scan3d.strikes_live() == true) or false,
-        s = s,
-        lang = CFG.ui_lang or 'bi',
-    }
+        end
+    end
+    local ctx = M3._arc_ctx
+    if not ctx then
+        ctx = {
+            line = line,
+            rect = rect,
+            glyph = Waist.glyph,
+            label = M3._arc_label_fn,
+            caution_img = M3._arc_caution_fn,
+        }
+        M3._arc_ctx = ctx
+    end
+    ctx.line = line
+    ctx.rect = rect
+    ctx.glyph = Waist.glyph
+    ctx.project = proj
+    ctx.scan3d_strikes_live = (M3.scan3d and type(M3.scan3d.strikes_live) == 'function' and M3.scan3d.strikes_live() == true) or false
+    ctx.s = s
+    ctx.lang = CFG.ui_lang or 'bi'
+    if not state.cam_sig and not state.project_fn and M3.get_camera then
+        pcall(M3.get_camera)
+    end
+    ctx.cam_sig = state.cam_sig or M3.cam_sig
+    ctx.perf_low = (CFG.perf_preset == 'low')
+    ctx.now = tonumber(state.now) or 0
     if has_strikes then
         M3.guard.run('arc_strikes', Arc.draw_strikes, ctx, strikes, obs)
     end
@@ -2274,6 +2303,8 @@ end
 
 function M3.hud(state)
     if not M3.canvas or M3.failed then return end
+    local perf_on = (CFG.debug_log == true)
+    local pt0 = (perf_on and os.clock) and os.clock() or nil
     M3.cam_seq = (M3.cam_seq or 0) + 1 -- 2.8.7: per-render-frame camera cache key (never stalls at 10Hz tick)
     local base = M3.canvas
     M3.hidden = false
@@ -2338,10 +2369,19 @@ function M3.hud(state)
             safe_sub('hologram', Hologram.draw, state, g)
             safe_sub('warn', Hologram.draw_warning, state, g)
             if M3.scan3d and M3.scan3d.step then
-                safe_sub('scan3d', M3.scan3d.step, state)
+                local want_s3 = (CFG.pulse_3d ~= false) or (CFG.pulse_3d_rings ~= false) or (CFG.holo_pillars ~= false)
+                if want_s3 or not M3._scan3d_idle then
+                    if not want_s3 then M3._scan3d_idle = true else M3._scan3d_idle = false end
+                    safe_sub('scan3d', M3.scan3d.step, state)
+                end
             end
-            if M3.pulse and M3.pulse.draw then
-                safe_sub('pulse', M3.pulse.draw, state, g, state.project_fn or M3.project_fn or (function() return nil end))
+            if M3.pulse and M3.pulse.draw and CFG.pulse_scan ~= false then
+                local pfn = state.project_fn or M3.project_fn
+                if not pfn then
+                    if not M3._noop_proj then M3._noop_proj = function() return nil end end
+                    pfn = M3._noop_proj
+                end
+                safe_sub('pulse', M3.pulse.draw, state, g, pfn)
             end
             if M3.arc_draw then
                 safe_sub('arc', M3.arc_draw, state, g)
@@ -2353,6 +2393,40 @@ function M3.hud(state)
         if okp then pcall(top.finish, top) end
     end
     M3.canvas = base
+    if perf_on and pt0 then
+        local pt1 = os.clock()
+        local dt_ms = (pt1 - pt0) * 1000
+        local pf = M3._perf
+        if not pf then pf = { t = now, frames = 0, sum_ms = 0, max_ms = 0, kb0 = nil }; M3._perf = pf end
+        if not pf.kb0 and type(collectgarbage) == 'function' then
+            local okk, kb = pcall(collectgarbage, 'count')
+            if okk and type(kb) == 'number' then pf.kb0 = kb end
+        end
+        pf.frames = pf.frames + 1
+        pf.sum_ms = pf.sum_ms + dt_ms
+        if dt_ms > pf.max_ms then pf.max_ms = dt_ms end
+        if now - pf.t >= 10.0 and M3.log then
+            local s3_up, s3_bb = 0, 0
+            if M3.scan3d and type(M3.scan3d.stats) == 'function' then
+                local okst, up, bb = pcall(M3.scan3d.stats, true)
+                if okst then s3_up, s3_bb = tonumber(up) or 0, tonumber(bb) or 0 end
+            end
+            local kb_s = -1
+            if pf.kb0 and type(collectgarbage) == 'function' then
+                local okk, kb1 = pcall(collectgarbage, 'count')
+                if okk and type(kb1) == 'number' then kb_s = (kb1 - pf.kb0) / math.max(0.1, now - pf.t) end
+                pf.kb0 = kb1
+            end
+            local w2s_n = tonumber(M3._stat_w2s) or 0
+            local cam_rs = tonumber(M3._stat_cam_rescans) or 0
+            M3._stat_w2s, M3._stat_cam_rescans = 0, 0
+            M3.log(string.format('perf: preset=%s f=%d avg=%.2fms max=%.2fms w2s=%d rescans=%d s3_up=%d s3_bb=%d gc_kb_s=%.1f',
+                tostring(CFG.perf_preset or 'balanced'), pf.frames,
+                pf.sum_ms / math.max(1, pf.frames), pf.max_ms,
+                w2s_n, cam_rs, s3_up, s3_bb, kb_s), true)
+            pf.t, pf.frames, pf.sum_ms, pf.max_ms = now, 0, 0, 0
+        end
+    end
 end
 
 -- 供 main.lua 选择后端使用
@@ -2824,7 +2898,7 @@ end
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.8.8', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.9', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -2924,6 +2998,7 @@ local OPT = {
         throw_arc = 'division_hud.throw_arc',
         rangefinder = 'division_hud.rangefinder',
         ground_compass = 'division_hud.ground_compass',
+        perf_preset = 'division_hud.perf_preset',
         landmarks = 'division_hud.landmarks',
         landmark_range = 'division_hud.landmark_range',
         reduce_motion = 'division_hud.reduce_motion',
@@ -3221,6 +3296,11 @@ local function register_settings()
     reg('ground_compass', { type='choice', choices=EN_MENU and {'ON','OFF'} or {'开','关'}, default=1, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Ground Compass Ring' or '脚底罗盘环',
         description=EN_MENU and 'Project a subtle ground compass tick ring (N/E/S/W) around the player feet.' or '在角色脚下投射极细低饱和琥珀/冷白方位刻度环（北/东/南/西）。' })
+    reg('perf_preset', { type='choice',
+        choices=EN_MENU and {'Balanced (Default)','Low Overhead (High FPS)'} or {'平衡（默认）','低开销（High FPS）'},
+        default=1, mod=MOD, mod_id=MID,
+        label=EN_MENU and 'Performance Preset' or '性能预设',
+        description=EN_MENU and 'Low Overhead caps decorative fx/compass updates to 30Hz and trims secondary 3D scan rings while keeping HP/ammo/stratagems accurate.' or '低开销档将装饰动效与脚底罗盘降频至 30Hz 并精简次要 3D 脚环/光柱上限，不降血量/弹药/战备准确度。' })
     reg('voice_mode', { type='choice', choices=EN_MENU and {'Off','SFX Only','TD2 ISAC'} or {'关闭','仅提示音','全境2 ISAC'}, default=3, mod=MOD, mod_id=MID,
         label=EN_MENU and 'Voice Mode' or '语音模式',
         description=EN_MENU and 'Select muted, SFX only, or full TD2 ISAC tactical voice playback (requires MDL3.audio).' or '选择关闭、仅播放短提示音，或启用全境封锁2原声 ISAC 场景语音。' })
@@ -3559,6 +3639,20 @@ local function register_settings()
         watch('hitmarker_anchor', function(v)
             apply_hm_anchor(v)
             log('settings: hitmarker_anchor=' .. tostring(CFG.hitmarker_anchor))
+        end)
+    end
+    do
+        local function apply_perf_preset(v)
+            if v == 2 or v == 'low' or v == 'Low Overhead (High FPS)' or v == '低开销（High FPS）' then
+                CFG.perf_preset = 'low'
+            else
+                CFG.perf_preset = 'balanced'
+            end
+        end
+        apply_perf_preset(getv('perf_preset', nil))
+        watch('perf_preset', function(v)
+            apply_perf_preset(v)
+            log('settings: perf_preset=' .. tostring(CFG.perf_preset))
         end)
     end
     do
@@ -4728,21 +4822,47 @@ local function hud_world_paused(w)
     return (now - (S.hud_world_t or -1e9)) < 3.0
 end
 
+function M3.index_field(obj, key)
+    return obj[key]
+end
+
+function M3.raw_field(obj, key)
+    if obj == nil then return nil end
+    if type(obj) == 'table' then return obj[key] end
+    local ok, val = pcall(M3.index_field, obj, key)
+    if ok then return val end
+    return nil
+end
+
 local function vec3_xyz(sr, v)
     if v == nil then return nil end
-    local function comp(axis, idx)
-        local okc, val = pcall(function() return v[axis] end)
-        if okc and tonumber(val) then return tonumber(val) end
-        local fn = type(sr.Vector3) == 'table' and sr.Vector3[axis] or nil
-        if type(fn) == 'function' then
-            local ok2, v2 = pcall(fn, v)
-            if ok2 and tonumber(v2) then return tonumber(v2) end
-        end
-        local ok3, v3 = pcall(function() return v[idx] end)
-        if ok3 and tonumber(v3) then return tonumber(v3) end
+    if type(v) == 'table' then
+        local x, y, z = tonumber(v.x), tonumber(v.y), tonumber(v.z)
+        if x and y and z then return x, y, z end
+        x, y, z = tonumber(v[1]), tonumber(v[2]), tonumber(v[3])
+        if x and y and z then return x, y, z end
         return nil
     end
-    local x, y, z = comp('x', 1), comp('y', 2), comp('z', 3)
+    local x = tonumber(M3.raw_field(v, 'x'))
+    local y = tonumber(M3.raw_field(v, 'y'))
+    local z = tonumber(M3.raw_field(v, 'z'))
+    if x and y and z then return x, y, z end
+    local V3 = type(sr) == 'table' and sr.Vector3 or nil
+    if type(V3) == 'table' and type(V3.to_elements) == 'function' then
+        local ok, ex, ey, ez = pcall(V3.to_elements, v)
+        if ok then
+            x, y, z = tonumber(ex), tonumber(ey), tonumber(ez)
+            if x and y and z then return x, y, z end
+        end
+    end
+    if type(V3) == 'table' then
+        if not x and type(V3.x) == 'function' then local ok, val = pcall(V3.x, v); if ok then x = tonumber(val) end end
+        if not y and type(V3.y) == 'function' then local ok, val = pcall(V3.y, v); if ok then y = tonumber(val) end end
+        if not z and type(V3.z) == 'function' then local ok, val = pcall(V3.z, v); if ok then z = tonumber(val) end end
+    end
+    if not x then x = tonumber(M3.raw_field(v, 1)) end
+    if not y then y = tonumber(M3.raw_field(v, 2)) end
+    if not z then z = tonumber(M3.raw_field(v, 3)) end
     if x and y and z then return x, y, z end
     return nil
 end
@@ -4761,13 +4881,62 @@ function M.get_camera()
     local okw, w = pcall(sr.Application.main_world)
     if not okw or not w then return nil end
     if hud_world_paused(w) then return nil end
-    local oku, units = pcall(sr.World.units_by_resource, w, 'core/units/camera')
+
+    -- 2.8.9 (P0 perf fix): Decouple per-frame pose validation of the cached active camera
+    -- handle from enumerating all ~41 `core/units/camera` units!
+    -- Fast path: 1x debug_camera_pose + 1x Camera.world_pose(S.cam_cache) -> ZERO units_by_resource,
+    -- ZERO 41-camera loop, ZERO Unit.camera calls, and still 100% live pose with zero flick lag.
+    local W = sr.World
+    local CAPI = sr.Camera
+    local M4 = sr.Matrix4x4
+    local has_pose_api = type(W) == 'table' and type(W.debug_camera_pose) == 'function'
+        and type(CAPI) == 'table' and type(CAPI.world_pose) == 'function'
+        and type(M4) == 'table' and type(M4.translation) == 'function'
+        and type(M4.forward) == 'function'
+    local ax, ay, az, fx, fy, fz
+    if has_pose_api then
+        local okdp, dpose = pcall(W.debug_camera_pose, w)
+        if okdp and dpose ~= nil then
+            local okat, atv = pcall(M4.translation, dpose)
+            local okaf, afv = pcall(M4.forward, dpose)
+            if okat then ax, ay, az = vec3_xyz(sr, atv) end
+            if okaf then fx, fy, fz = vec3_xyz(sr, afv) end
+        end
+    end
+
+    if S.cam_cache and S.cam_world == w and has_pose_api and ax and fx
+        and now < (tonumber(S.cam_rescan_t) or 0) then
+        local okp, cpose = pcall(CAPI.world_pose, S.cam_cache)
+        if okp and cpose ~= nil then
+            local okct, ctv = pcall(M4.translation, cpose)
+            local okcf, cfv = pcall(M4.forward, cpose)
+            local x, y, z, a, b, c
+            if okct then x, y, z = vec3_xyz(sr, ctv) end
+            if okcf then a, b, c = vec3_xyz(sr, cfv) end
+            if x and a then
+                local dist2 = (ax - x) * (ax - x) + (ay - y) * (ay - y) + (az - z) * (az - z)
+                local dot = fx * a + fy * b + fz * c
+                if dist2 <= 16 and dot >= 0.98 then
+                    local ap = S.active_cam_pos; if not ap then ap = {}; S.active_cam_pos = ap end
+                    ap.x, ap.y, ap.z = x, y, z
+                    local af = S.active_cam_fwd; if not af then af = {}; S.active_cam_fwd = af end
+                    af.x, af.y, af.z = a, b, c
+                    S.cam_frame = cache_key
+                    if RenderM3 then
+                        RenderM3.active_cam_pos = ap
+                        RenderM3.cam_sig = string.format('%.2f,%.2f,%.2f|%.3f,%.3f,%.3f', x, y, z, a, b, c)
+                    end
+                    return S.cam_cache, sr
+                end
+            end
+        end
+    end
+
+    -- Slow path: rescan `core/units/camera` only on first lookup, world change,
+    -- pose mismatch/handle loss, or periodic 1.0s safety check.
+    if RenderM3 then RenderM3._stat_cam_rescans = (RenderM3._stat_cam_rescans or 0) + 1 end
+    local oku, units = pcall(W.units_by_resource, w, 'core/units/camera')
     if not oku or type(units) ~= 'table' then return nil end
-    -- [1.0.70] 换图/加载时同一个相机资源下会冒出几十个相机（实测 41 个），原来随手拿第一个
-    -- （pairs 无序）会把瞄准点投到屏幕外几千像素处，表现为准星圈/伤害数字定在错位置。
-    -- 改法：只有一个相机时直接用（零开销）；多个时把瞄准点用每个候选各投一次，
-    -- 挑离准星（Hub 给的准星屏幕坐标）最近的那个；结果缓存 0.5 秒，每次最多评 48 个候选
-    -- （实测换图时会有 41 个，正确的那个可能排在最后，所以上限要比 41 大）。
     local cu, cam
     local n = 0
     for _ in pairs(units) do n = n + 1 end
@@ -4775,47 +4944,37 @@ function M.get_camera()
     local act_pos, act_fwd, act_src = nil, nil, 'fallback'
     -- 2.8.6 (P0 world-binding fix): Match active main render camera via World.debug_camera_pose
     -- (dist^2 <= 16, dot >= 0.98, minimizing dist^2 + 100 * max(0, 1 - dot)).
-    if type(sr.World.debug_camera_pose) == 'function' and type(sr.Camera) == 'table'
-        and type(sr.Camera.world_pose) == 'function' and type(sr.Matrix4x4) == 'table'
-        and type(sr.Matrix4x4.translation) == 'function' and type(sr.Matrix4x4.forward) == 'function' then
-        local okdp, dpose = pcall(sr.World.debug_camera_pose, w)
-        if okdp and dpose ~= nil then
-            local okat, atv = pcall(sr.Matrix4x4.translation, dpose)
-            local okaf, afv = pcall(sr.Matrix4x4.forward, dpose)
-            local ax, ay, az, fx, fy, fz
-            if okat then ax, ay, az = vec3_xyz(sr, atv) end
-            if okaf then fx, fy, fz = vec3_xyz(sr, afv) end
-            if ax and ay and az and fx and fy and fz then
-                local best, best_err = nil, nil
-                local cnt = 0
-                for _, u in pairs(units) do
-                    if cnt >= 64 then break end
-                    cnt = cnt + 1
-                    local okc, c1 = pcall(sr.Unit.camera, u, 1)
-                    if okc and c1 then
-                        local okp, cpose = pcall(sr.Camera.world_pose, c1)
-                        if okp and cpose ~= nil then
-                            local okct, ctv = pcall(sr.Matrix4x4.translation, cpose)
-                            local okcf, cfv = pcall(sr.Matrix4x4.forward, cpose)
-                            local x, y, z, a, b, c
-                            if okct then x, y, z = vec3_xyz(sr, ctv) end
-                            if okcf then a, b, c = vec3_xyz(sr, cfv) end
-                            if x and y and z and a and b and c then
-                                local dist2 = (ax - x) * (ax - x) + (ay - y) * (ay - y) + (az - z) * (az - z)
-                                local dot = fx * a + fy * b + fz * c
-                                local err = dist2 + 100 * math.max(0, 1 - dot)
-                                if dist2 <= 16 and dot >= 0.98 and (not best_err or err < best_err) then
-                                    best, best_err, cu = c1, err, u
-                                    act_pos = { x = x, y = y, z = z }
-                                    act_fwd = { x = a, y = b, z = c }
-                                end
-                            end
+    if has_pose_api and ax and fx then
+        local best, best_err = nil, nil
+        local cnt = 0
+        for _, u in pairs(units) do
+            if cnt >= 64 then break end
+            cnt = cnt + 1
+            local okc, c1 = pcall(sr.Unit.camera, u, 1)
+            if okc and c1 then
+                local okp, cpose = pcall(CAPI.world_pose, c1)
+                if okp and cpose ~= nil then
+                    local okct, ctv = pcall(M4.translation, cpose)
+                    local okcf, cfv = pcall(M4.forward, cpose)
+                    local x, y, z, a, b, c
+                    if okct then x, y, z = vec3_xyz(sr, ctv) end
+                    if okcf then a, b, c = vec3_xyz(sr, cfv) end
+                    if x and a then
+                        local dist2 = (ax - x) * (ax - x) + (ay - y) * (ay - y) + (az - z) * (az - z)
+                        local dot = fx * a + fy * b + fz * c
+                        local err = dist2 + 100 * math.max(0, 1 - dot)
+                        if dist2 <= 16 and dot >= 0.98 and (not best_err or err < best_err) then
+                            best, best_err, cu = c1, err, u
+                            if not act_pos then act_pos = {} end
+                            act_pos.x, act_pos.y, act_pos.z = x, y, z
+                            if not act_fwd then act_fwd = {} end
+                            act_fwd.x, act_fwd.y, act_fwd.z = a, b, c
                         end
                     end
                 end
-                if best then cam, act_src = best, 'debug_camera_pose' end
             end
         end
+        if best then cam, act_src = best, 'debug_camera_pose' end
     end
     if not cam and n == 1 then
         for _, u in pairs(units) do cu = u; break end
@@ -4848,9 +5007,7 @@ function M.get_camera()
                     if okc and c1 then
                         local okp, sp = pcall(sr.Camera.world_to_screen, c1, sr.Vector3(rx, ry, rz))
                         if okp and sp ~= nil then
-                            local okx, vx = pcall(function() return sp.x end)
-                            local oky, vy = pcall(function() return sp.y end)
-                            local sx, sy = tonumber(vx), tonumber(vy)
+                            local sx, sy = tonumber(M3.raw_field(sp, 'x')), tonumber(M3.raw_field(sp, 'y'))
                             if not (sx and sy) and type(sr.Vector2) == 'table' then
                                 local vx2 = type(sr.Vector2.x) == 'function' and sr.Vector2.x(sp) or nil
                                 local vy2 = type(sr.Vector2.y) == 'function' and sr.Vector2.y(sp) or nil
@@ -4892,7 +5049,17 @@ function M.get_camera()
         end
     end
     S.active_cam_pos, S.active_cam_fwd, S.active_cam_src, S.cams_n = act_pos, act_fwd, act_src, n
-    S.cam_cache, S.cam_frame = cam, cache_key
+    S.cam_cache, S.cam_frame, S.cam_world = cam, cache_key, w
+    S.cam_rescan_t = now + 1.0
+    if RenderM3 then
+        RenderM3.active_cam_pos = act_pos
+        if act_pos and act_fwd then
+            RenderM3.cam_sig = string.format('%.2f,%.2f,%.2f|%.3f,%.3f,%.3f',
+                act_pos.x, act_pos.y, act_pos.z, act_fwd.x, act_fwd.y, act_fwd.z)
+        else
+            RenderM3.cam_sig = nil
+        end
+    end
     -- [1.0.65 诊断] 换图后相机选择：打印相机数量、每个相机把参考点投到屏幕的坐标与误差。
     -- 只写日志（10 秒最多一行），确认问题后删除。
     do
@@ -4924,9 +5091,7 @@ function M.get_camera()
                             local ok2, sp = pcall(sr.Camera.world_to_screen, c1, sr.Vector3(rx, ry, rz))
                             if ok2 and sp ~= nil then
                                 local sx, sy
-                                local okx, vx = pcall(function() return sp.x end)
-                                local oky, vy = pcall(function() return sp.y end)
-                                sx, sy = tonumber(vx), tonumber(vy)
+                                sx, sy = tonumber(M3.raw_field(sp, 'x')), tonumber(M3.raw_field(sp, 'y'))
                                 if not (sx and sy) and type(sr.Vector2) == 'table' then
                                     local vx2 = type(sr.Vector2.x) == 'function' and sr.Vector2.x(sp) or nil
                                     local vy2 = type(sr.Vector2.y) == 'function' and sr.Vector2.y(sp) or nil
@@ -4953,21 +5118,28 @@ function M.get_camera()
     end
     return cam, sr
 end
+if RenderM3 then RenderM3.get_camera = M.get_camera end
 
--- read one component from an engine vector (userdata: try .x, then Vector2.x(v), then [1])
+-- read one component from an engine vector (zero-closure fast path for plain tables)
 local function vec_comp(sr, obj, axis, idx)
     if obj == nil then return nil end
-    local ok, v = pcall(function() return obj[axis] end)
-    if ok and tonumber(v) then return tonumber(v) end
+    if type(obj) == 'table' then
+        local v = tonumber(obj[axis])
+        if v then return v end
+        return tonumber(obj[idx])
+    end
+    local v = tonumber(M3.raw_field(obj, axis))
+    if v then return v end
     local V2 = sr.Vector2
     local fn = (axis == 'x') and V2 and V2.x or (V2 and V2.y)
     if type(fn) == 'function' then
         local ok2, v2 = pcall(fn, obj)
-        if ok2 and tonumber(v2) then return tonumber(v2) end
+        if ok2 then
+            local nv = tonumber(v2)
+            if nv then return nv end
+        end
     end
-    local ok3, v3 = pcall(function() return obj[idx] end)
-    if ok3 and tonumber(v3) then return tonumber(v3) end
-    return nil
+    return tonumber(M3.raw_field(obj, idx))
 end
 
 -- [1.0.64] 屏幕坐标必须有限且在范围内：world_to_screen 对相机背后的点会返回
@@ -4979,6 +5151,7 @@ end
 
 function M.project_pos(cam, sr, x, y, z)
     if not cam or not sr then return nil end
+    if RenderM3 then RenderM3._stat_w2s = (RenderM3._stat_w2s or 0) + 1 end
     local dbg = S.dmgp_dbg or 0
     local ok1, sp = pcall(sr.Camera.world_to_screen, cam, sr.Vector3(x, y, z))
     if ok1 and sp ~= nil then
@@ -5125,10 +5298,8 @@ function M.on_explosion(e)
     local pos = e.position
     local px, py, pz
     if pos ~= nil then
-        local okx, ax = pcall(function() return pos.x end)
-        local oky, ay = pcall(function() return pos.y end)
-        local okz, az = pcall(function() return pos.z end)
-        if okx and oky and okz then px, py, pz = tonumber(ax), tonumber(ay), tonumber(az) end
+        local ax, ay, az = M3.raw_field(pos, 'x'), M3.raw_field(pos, 'y'), M3.raw_field(pos, 'z')
+        px, py, pz = tonumber(ax), tonumber(ay), tonumber(az)
     end
     if not (px and py and pz) then return end
     S.blasts = S.blasts or {}
@@ -5232,12 +5403,8 @@ local function on_damaged(e)
     local pos = e.entity and e.entity.pos
     local px, py, pz
     if pos ~= nil then
-        local okx, ax = pcall(function() return pos.x end)
-        local oky, ay = pcall(function() return pos.y end)
-        local okz, az = pcall(function() return pos.z end)
-        if okx and oky and okz then
-            px, py, pz = tonumber(ax), tonumber(ay), tonumber(az)
-        end
+        local ax, ay, az = M3.raw_field(pos, 'x'), M3.raw_field(pos, 'y'), M3.raw_field(pos, 'z')
+        px, py, pz = tonumber(ax), tonumber(ay), tonumber(az)
     end
     if not (px and py and pz) then return end
 
@@ -5338,10 +5505,8 @@ local function on_died(e)
     local pos = e.position
     local px, py, pz
     if pos ~= nil then
-        local okx, ax = pcall(function() return pos.x end)
-        local oky, ay = pcall(function() return pos.y end)
-        local okz, az = pcall(function() return pos.z end)
-        if okx and oky and okz then px, py, pz = tonumber(ax), tonumber(ay), tonumber(az) end
+        local ax, ay, az = M3.raw_field(pos, 'x'), M3.raw_field(pos, 'y'), M3.raw_field(pos, 'z')
+        px, py, pz = tonumber(ax), tonumber(ay), tonumber(az)
     end
     if not (px and py and pz) then return end
     local mine = e.local_killer == true
@@ -5904,11 +6069,8 @@ local function enemy_update(e, dead)
     local eobj = e.entity
     local pos = e.position or e.pos or (type(eobj) == 'table' and (eobj.pos or eobj.position))
     if pos ~= nil then
-        local okx, ax = pcall(function() return pos.x end)
-        local oky, ay = pcall(function() return pos.y end)
-        local okz, az = pcall(function() return pos.z end)
-        local px, py, pz = tonumber(ax), tonumber(ay), tonumber(az)
-        if okx and oky and okz and px and py and pz then
+        local px, py, pz = tonumber(M3.raw_field(pos, 'x')), tonumber(M3.raw_field(pos, 'y')), tonumber(M3.raw_field(pos, 'z'))
+        if px and py and pz then
             r.x, r.y, r.z = px, py, pz
         end
     end
@@ -6060,11 +6222,7 @@ local HP_SEEN_TTL, HP_SEEN_MAX = 30, 256
 
 local function snap_pos(pos)
     if pos == nil then return nil end
-    local okx, ax = pcall(function() return pos.x end)
-    local oky, ay = pcall(function() return pos.y end)
-    local okz, az = pcall(function() return pos.z end)
-    if not (okx and oky and okz) then return nil end
-    local x, y, z = tonumber(ax), tonumber(ay), tonumber(az)
+    local x, y, z = tonumber(M3.raw_field(pos, 'x')), tonumber(M3.raw_field(pos, 'y')), tonumber(M3.raw_field(pos, 'z'))
     if not (x and y and z) then return nil end
     return { x = x, y = y, z = z }
 end
@@ -8633,7 +8791,7 @@ local function tick(dt)
             local okb, bp = pcall(d0.backpacks)
             if okb and type(bp) == 'table' then S.backpacks = bp end
         end
-        if S.in_mission and S.landed and not S.ui_open and M3.pulse and M3.pulse.poll then
+        if S.in_mission and S.landed and not S.ui_open and CFG.pulse_scan ~= false and M3.pulse and M3.pulse.poll then
             local pp = S.player
             local pos = (type(pp) == 'table' and pp.position) or S.aim_cam
             M3.guard.run('pulse_poll', M3.pulse.poll, d0, pos, S.now, false)
@@ -9110,25 +9268,23 @@ end
 
 function M.on_update(_, dt)
     S.on_update_seen = true
-    -- 长局内存：HUD 每帧的临时表会把 Lua 堆顶到几百 MB（实测 41 分钟到 428MB，撤离时崩）。
-    -- 每 0.5 秒推一次增量 GC；堆超过 220MB 时强制一次完整回收（20 秒最多一次）。
-    do
+    -- 2.8.9: Avoid combat full-GC hitches! Use gentle incremental step (2Hz) in mission,
+    -- and allow full collect only out-of-mission when heap > 180MB (>=45s apart).
+    -- Safely skips if host sandbox disables `collectgarbage`.
+    if type(collectgarbage) == 'function' then
         local now = S.now or 0
         if (S.gc_t or 0) <= now then
             S.gc_t = now + 0.5
-            -- 只做增量回收：每次约 2MB 的回收量，2Hz，足够压住 10MB/分钟的分配。
-            pcall(collectgarbage, 'step', 2000)
-            -- 完整回收：船上/菜单 30 秒节流；局内每 10 分钟一次（用户要求），两者都要求堆 > 150MB。
-            if (S.gc_force or 0) <= now then
+            pcall(collectgarbage, 'step', S.in_mission and 800 or 2000)
+            if not S.in_mission and (S.gc_force or 0) <= now then
                 local okc, kb = pcall(collectgarbage, 'count')
                 local mb = (okc and type(kb) == 'number') and (kb / 1024) or 0
                 local last = S.gc_full_t or -1e9
-                local wait = S.in_mission and (tonumber(CFG.gc_in_mission_sec) or 600) or 30
-                if mb > 150 and (now - last) >= wait then
+                if mb > 180 and (now - last) >= 45 then
                     S.gc_full_t = now
-                    S.gc_force = now + 5
+                    S.gc_force = now + 10
                     pcall(collectgarbage, 'collect')
-                    log(string.format('gc: collect at %.0f MB (%s)', mb, S.in_mission and 'in mission' or 'out of mission'))
+                    log(string.format('gc: collect at %.0f MB (out of mission)', mb))
                 end
             end
         end

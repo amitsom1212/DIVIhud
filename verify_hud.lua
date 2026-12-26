@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.8.8' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.9' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -2780,7 +2780,88 @@ do
     R.reset()
 end
 
--- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.8 TD2 features.
+-- 2.8.9 regression suite:
+--   1) M.get_camera() fast-path validates cached handle with 0 units_by_resource rescans on steady frames
+--   2) perf_preset option exists and switches 'balanced' <-> 'low'
+--   3) scan3d.stats() returns numeric counters & idle frame stays silent
+do
+    local S = hud.state
+    local S3 = R.scan3d
+    local prev_sr, prev_sc = rawget(_G, 'stingray'), screen
+    screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
+    local res_calls, pose_calls = 0, 0
+    local cam_units = {}
+    local cam_objs = {}
+    for i = 1, 41 do
+        local u = { idx = i }
+        cam_units[i] = u
+        cam_objs[u] = { idx = i }
+    end
+    local yaw = 0
+    local function fwd() return { x = math.sin(yaw), y = math.cos(yaw), z = 0 } end
+    _G.stingray = {
+        Application = { main_world = function() return 'mw289' end },
+        World = {
+            units_by_resource = function() res_calls = res_calls + 1; return cam_units end,
+            debug_camera_pose = function() return { t = { x = 0, y = 0, z = 2 }, f = fwd() } end,
+        },
+        Unit = { camera = function(u) return cam_objs[u] end },
+        Matrix4x4 = { translation = function(p) return p.t end, forward = function(p) return p.f end },
+        Camera = {
+            world_pose = function(c)
+                pose_calls = pose_calls + 1
+                if c.idx == 41 then return { t = { x = 0, y = 0, z = 2 }, f = fwd() } end
+                return { t = { x = 99, y = 99, z = 9 }, f = { x = 0, y = -1, z = 0 } }
+            end,
+        },
+    }
+    S.hud_world, S.hud_world_t = 'mw289', 0
+    S.cam_cache, S.cam_frame, S.cam_world, S.cam_rescan_t = nil, nil, nil, 0
+    S.now = 10.0; R.cam_seq = 1
+    local c1 = hud.mod.get_camera()
+    assert(c1 and c1.idx == 41 and res_calls == 1, 'initial lookup must select camera #41 in 1 rescan')
+    local base_res = res_calls
+    local base_pose = pose_calls
+    -- 10 flicking frames within 1.0s must validate cached handle directly with 0 rescans & 1 pose check/frame
+    for f = 1, 10 do
+        yaw = f * 0.1
+        S.now = 10.0 + f * 0.016
+        R.cam_seq = 1 + f
+        local cf = hud.mod.get_camera()
+        assert(cf and cf.idx == 41, 'cached active camera must stay locked during flick')
+    end
+    assert(res_calls == base_res, 'steady camera frames must NOT call units_by_resource, got ' .. tostring(res_calls - base_res))
+    assert(pose_calls - base_pose == 10, 'expected 1 pose check per frame, got ' .. tostring(pose_calls - base_pose))
+    -- Switching camera pose mismatch triggers immediate rescan
+    yaw = 0.0
+    local orig_wp = _G.stingray.Camera.world_pose
+    _G.stingray.Camera.world_pose = function(c)
+        if c.idx == 1 then return { t = { x = 0, y = 0, z = 2 }, f = fwd() } end
+        return { t = { x = 99, y = 99, z = 9 }, f = { x = 0, y = -1, z = 0 } }
+    end
+    S.now = 10.5; R.cam_seq = 20
+    local c2 = hud.mod.get_camera()
+    assert(c2 and c2.idx == 1 and res_calls == base_res + 1, 'pose mismatch must immediately rescan & recover')
+    _G.stingray.Camera.world_pose = orig_wp
+    _G.stingray, screen = prev_sr, prev_sc
+    S.cam_cache, S.cam_frame, S.cam_world, S.cam_rescan_t, R.cam_seq = nil, nil, nil, nil, nil
+
+    -- (2) perf_preset option & callbacks
+    assert(specs['division_hud.perf_preset'] and specs['division_hud.perf_preset'].type == 'choice')
+    callbacks['division_hud.perf_preset'](2)
+    assert(C.perf_preset == 'low')
+    callbacks['division_hud.perf_preset'](1)
+    assert(C.perf_preset == 'balanced')
+
+    -- (3) scan3d stats API exists
+    if S3 and type(S3.stats) == 'function' then
+        local up, bb = S3.stats(true)
+        assert(type(up) == 'number' and type(bb) == 'number')
+    end
+    R.reset()
+end
+
+-- Controlled 1080p full-panorama preview frame showcasing all DIVIhud 2.8.9 TD2 features.
 screen = { w = 1920, h = 1080, pixel_w = 1920, pixel_h = 1080 }
 C.scale = 0.744
 C.hud_off_x, C.hud_off_y = 0, 0

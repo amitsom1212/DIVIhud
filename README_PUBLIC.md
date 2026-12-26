@@ -1,4 +1,4 @@
-# DIVIhud 2.8.8 (Public Edition)
+# DIVIhud 2.8.9 (Public Edition)
 
 Tactical HUD overlay for **Helldivers 2**, built around a clean, sharp-cornered *The Division 2* visual language with frosted etched glass panels, a 15-segment `5 | 5 | 5` health bar, slender end-capped continuous white backpack rail with feathered glass sheen, dynamic stratagem ready pulses, Fig.2-styled tier-colored unsegmented enemy HP bars (red/purple/gold) with a narrow 6-segment weakpoint bar above, refined center-anchored 5-level TD2 hitmarkers with diamond weakspot X, 4-color floating damage column, frosted crimson threat banner & dual-wave amber pulse scan with 4-corner lock brackets + 1px stems, non-bounce throw arc estimate & `D.strikes()` markers, Stingray bone world-anchor follow with 2-4px parallax, and a 6-namespace SHD tactical voice channel.
 
@@ -10,6 +10,11 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 - **HD2 Data Hub `0.7.5`**
 - Pure Lua 5.1 runtime (no LuaJIT / `ffi` / `bit` / `PhysicsWorld.raycast`); EAC-compatible MDL3 addon packaging
 - Enable only one HUD overlay mod at a time
+
+## Highlights (2.8.9)
+
+- **Deep Performance Optimization (Zero Visual Regression)**: Decoupled active camera validation from 41-camera enumeration (`units_by_resource` drops to ~1/sec), switched `Arc.draw_compass` to a reusable 4-point pinhole basis (52 -> 4 `world_to_screen` calls, 0 stationary) with zero-alloc segment clipping, eliminated duplicate camera scans and idle `update_buffer` / `set_bounding_box` uploads in `scan3d`, replaced hot-path closure `pcall`s, and removed combat full `collectgarbage('collect')` hitches.
+- **Optional Performance Preset & 10s Perf Stats**: Added `Performance Preset` (`Balanced` default / `Low Overhead` caps decorative fx & compass to 30Hz and trims secondary 3D rings while keeping HP/ammo/stratagems accurate) plus lightweight 10s perf stats when `debug_log` is enabled.
 
 ## Highlights (2.8.8)
 
