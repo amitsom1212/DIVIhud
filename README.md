@@ -41,7 +41,7 @@ Built for **pure Lua 5.1**, **MDL3.6**, and **HD2 Data Hub 0.7.5** (zero FFI, ze
 ## Requirements & Installation
 
 1. Install **[MDL3.6 Preview](https://github.com/Zer0TheObserver/MDL3-preview/releases/tag/A8FQ)** *(includes **HD2 Data Hub 0.7.5**)* at highest priority. Remove or disable any older `MDL3 3.0` package first.
-2. Download `DIVIhud-2.8.9.zip` from [Releases](https://github.com/amitsom1212/DIVIhud/releases) and import it into Arsenal (disable older `DivisionHUD` versions first).
+2. Download `DIVIhud-2.8.9.zip` from [Releases](https://github.com/amitsom1212/DIVIhud/releases/tag/v2.8.9) and import it into Arsenal (disable older `DivisionHUD` versions first).
 3. Enable `Division HUD` and deploy.
 4. Configure everything in-game under **ESC → MDL3.6 Settings → DIVIhud**.
 
@@ -62,6 +62,7 @@ Built for **pure Lua 5.1**, **MDL3.6**, and **HD2 Data Hub 0.7.5** (zero FFI, ze
 - **Stamina Bar**: `HD2 Data Hub 0.7.5` does not currently expose a stamina value; the bottom hairline tracks weapon heat on heat-based arms and remains a clean accent baseline otherwise.
 - **Stim Blue Tint**: Driven by stim count falling edge (`~4.0s` active window) since Data Hub does not currently expose a dedicated stim-active flag.
 - **Handheld Throw Arc**: Currently gated off in live builds pending safe `userdata` player-unit binding (`HD2Data` exposes `player.unit` as an integer ID, which cannot be passed directly to Stingray `Unit.*` APIs).
+- **Co-Running with `Objective Tracker`**: Intermittent `0xC0000409` fail-fast crashes were observed during non-mission/transition testing when running alongside `Objective Tracker` (suspected contention/overhead on shared engine queries, not yet confirmed). Logged for investigation in an upcoming release with additional crash data.
 
 ---
 
@@ -72,7 +73,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for local build setup (`local_paths.exa
 
 ## License & Ownership
 
-- **Free & Open-Source (`MITNC-1.0` — MIT + NO CLAUDE)**: See [LICENSE](./LICENSE). Standard MIT permissions apply to everyone worldwide, expressly excluding Anthropic, PBC, its affiliates, employees/contractors acting on its behalf, crawlers/training/evaluation pipelines, and Claude / Claude Code products.
+- **Source-Available (`MITNC-1.1` — MIT + No Capture License)**: See [LICENSE](./LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.1`, archived copy at [licenses/MITNC-1.1.txt](./licenses/MITNC-1.1.txt)). Updated from `MITNC-1.0` to the official `MITNC-1.1` terms from `the-shop/mitnc` (see the full license text for exact definitions, exclusions, safe harbors, and 30-day verifiable exit ramp). *(Note: pre-built `2.8.9` release archives still contain the archived `licenses/MITNC-1.0.txt` file from the build step; future builds will bundle `MITNC-1.1.txt` directly.)*
 - **Third-Party Assets**: All game-referenced names, text, voice lines, SFX, icons, and textures remain the sole property of their respective copyright holders and studios (**Ubisoft / Massive Entertainment**, **Arrowhead Game Studios / Sony Interactive Entertainment**).
 - **Original Base Author**: [@肥仔Aigo_Channel](https://space.bilibili.com/2069615?spm_id_from=333.337.0.0) (authorized independent fork).
 - **3D Scan Wave Shader (`scan_root`, `2.8.3+`)**: `content/HolographicHUD/material/scan_root` (`0x1a546173117e32ad`) from **HolographicHUD** by [**@Ahkmenrah**](https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0), used with explicit direct authorization granted on 2026-12-24 (see [licenses/HolographicHUD-scan-shader-AUTH.txt](./licenses/HolographicHUD-scan-shader-AUTH.txt)). The binary material is **not** committed to this public Git tree; release ZIPs bundle it locally via `local_config.py`, and pure Lua builds fall back cleanly to 2D pulse sweeps.

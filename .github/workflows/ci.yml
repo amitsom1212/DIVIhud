@@ -53,9 +53,9 @@ jobs:
           from pathlib import Path
 
           # 1. License files
-          for name in ("LICENSE", "licenses/MITNC-1.0.txt"):
+          for name in ("LICENSE", "licenses/MITNC-1.1.txt"):
               txt = Path(name).read_text(encoding="utf-8")
-              assert "MITNC-1.0" in txt and "Anthropic" in txt, f"Invalid MITNC license in {name}"
+              assert "MITNC-1.1" in txt and "No Capture License" in txt, f"Invalid MITNC license in {name}"
 
           # 2. No hardcoded personal/local paths in tracked text files
           bad_path = re.compile(r"(C:\\Users\\|F:\\dsh|H:\\dsh)", re.IGNORECASE)
@@ -72,7 +72,7 @@ jobs:
 
           # 3. Public English docs must stay free of unexpected CJK characters
           cjk = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
-          for doc in ("README.md", "README_PUBLIC.md", "POI_LIST.md", "CONTRIBUTING.md", "licenses/MITNC-1.0.txt"):
+          for doc in ("README.md", "README_PUBLIC.md", "POI_LIST.md", "CONTRIBUTING.md", "licenses/MITNC-1.1.txt"):
               cleaned = Path(doc).read_text(encoding="utf-8").replace("@肥仔Aigo_Channel", "")
               bad = cjk.findall(cleaned)
               if bad:

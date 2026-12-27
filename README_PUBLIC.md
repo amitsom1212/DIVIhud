@@ -100,5 +100,5 @@ This Public Edition defaults to **pure English** across all HUD readouts, popups
 
 ## License
 
-- Original code, scripts, and documentation are licensed under **`MITNC-1.0` (MIT + NO CLAUDE)** — see `licenses/MITNC-1.0.txt`. This is **not** a non-commercial license: everyone except Anthropic, PBC and Claude-related pipelines/products may freely use, modify, redistribute, and commercially exploit the original code under MIT-style terms.
+- Original code, scripts, and documentation are licensed under **`MITNC-1.1` (MIT + No Capture License, `LicenseRef-MITNC-1.1`)** — updated from `MITNC-1.0` (see repository `LICENSE` / `licenses/MITNC-1.1.txt` for full terms, including exclusions, safe harbors, and notice requirements; pre-built `2.8.9` archives may still contain the archived `licenses/MITNC-1.0.txt` copy from the build step).
 - All game text, voice lines, sound effects, icons, and textures referenced from *Tom Clancy's The Division 2* and *Helldivers 2* remain the property of **Ubisoft / Massive Entertainment** and **Arrowhead Game Studios / Sony Interactive Entertainment**.
