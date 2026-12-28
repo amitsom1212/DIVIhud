@@ -51,10 +51,10 @@ do
         easter=NS_EASTER,
     }
     local POOL_BY_LAYER={
-        sfx={sfx=2},
+        sfx={sfx=4},
         vo={vo=2},
         manny={manny=1},
-        vo_ext={vo=1},
+        vo_ext={vo=2},
         radio_ext={radio=1},
         easter={easter=1},
     }
@@ -75,6 +75,44 @@ do
         easter=easter_data,
     }
     local LAYER_ORDER={'sfx','vo','manny','vo_ext','radio_ext','easter'}
+
+    -- 2.8.10 flat async upload queue (bounded per frame) + mission-aware prewarm gate.
+    local UPLOAD_PER_FRAME=2
+    local UPLOAD_BUDGET_MS=2.0
+    local RETRY_BASE=2.0
+    local RETRY_MAX=60.0
+    local LAYER_RETRY_BASE=2.0
+    local LAYER_RETRY_MAX=60.0
+    local VOICE_PREWARM_DELAY=10.0
+    local UPLOAD_PRIORITY={'sfx','vo','vo_ext','radio_ext','manny','easter'}
+    local upload_q={}
+    local uploading={}
+    local uploaded_map={}
+    local layer_state={}
+    for i=1,#LAYER_ORDER do
+        layer_state[LAYER_ORDER[i]]={
+            configured=false,
+            enqueued=false,
+            retry_at=0,
+            backoff=LAYER_RETRY_BASE,
+            total=0,
+            done=0,
+            fail_n=0,
+            last_why=nil,
+        }
+    end
+    local upload_queued_n=0
+    local upload_uploaded_n=0
+    local upload_failed_n=0
+    local upload_frame_now=nil
+    local upload_frame_n=0
+    local upload_frame_t0=nil
+    local mission_mode_explicit=false
+    local mission_active=false
+    local mission_landed=false
+    local land_time=nil
+    local land_pending=false
+    local in_mission_live=nil
 
     local function fresh_mission()
         return {
@@ -129,6 +167,7 @@ do
             ended_playing_until=nil,
             cd_pulse=0,
             cd_hit_sfx=0,
+            sfx_refused=0,
         }
     end
     local MSTATE=fresh_mission()
@@ -267,25 +306,79 @@ do
         cur=nil
     end
 
+    local function reset_layer_state(layer)
+        local ls=layer_state[layer]
+        if not ls then return end
+        ls.configured=false
+        ls.enqueued=false
+        ls.retry_at=0
+        ls.backoff=LAYER_RETRY_BASE
+        ls.total=0
+        ls.done=0
+        ls.fail_n=0
+        ls.last_why=nil
+    end
+
+    local function clear_layer_queue(ns,layer)
+        local q=upload_q
+        local w=0
+        for i=1,#q do
+            local e=q[i]
+            if e.ns==ns or (layer~=nil and e.layer==layer) then
+                uploading[e.ns .. ':' .. e.key]=nil
+            else
+                w=w+1
+                q[w]=e
+            end
+        end
+        for i=w+1,#q do q[i]=nil end
+    end
+
+    local function clear_ns_upload_state(ns)
+        if not ns then return end
+        local prefix=ns .. ':'
+        local plen=#prefix
+        local dead=nil
+        for id in pairs(uploaded_map) do
+            if id:sub(1,plen)==prefix then
+                if not dead then dead={} end
+                dead[#dead+1]=id
+            end
+        end
+        if dead then
+            for i=1,#dead do uploaded_map[dead[i]]=nil end
+        end
+        local dead2=nil
+        for id in pairs(uploading) do
+            if id:sub(1,plen)==prefix then
+                if not dead2 then dead2={} end
+                dead2[#dead2+1]=id
+            end
+        end
+        if dead2 then
+            for i=1,#dead2 do uploading[dead2[i]]=nil end
+        end
+    end
+
     local function release_layer(layer)
         local ns=NS_BY_LAYER[layer]
         if owner and ns then pcall(owner.release,ns) end
         ready_map[layer]=false
         after_map[layer]=0
+        clear_layer_queue(ns,layer)
+        clear_ns_upload_state(ns)
+        reset_layer_state(layer)
         if cur and cur.ns==ns then cur=nil end
     end
 
-    local function prepare_ns(api,ns,data,pool_cfg)
-        if not (api.define_format and api.pool and api.upload) then return false end
-        local ok_f,rf=pcall(api.define_format,ns,data.format)
-        if not ok_f or not rf then return false end
-        local ok_p,rp=pcall(api.pool,ns,pool_cfg)
-        if not ok_p or not rp then return false end
-        for key,payload in pairs(data.sounds) do
-            local ok_u,ru=pcall(api.upload,ns,key,payload)
-            if not ok_u or not ru then return false end
+    local function reconcile_layers()
+        for i=1,#LAYER_ORDER do
+            local layer=LAYER_ORDER[i]
+            local ls=layer_state[layer]
+            if not want_layer(layer) and (ready_map[layer] or (ls and ls.configured)) then
+                release_layer(layer)
+            end
         end
-        return true
     end
 
     local function any_wanted()
@@ -295,37 +388,218 @@ do
         return false
     end
 
-    local function ensure_audio(now)
-        for i=1,#LAYER_ORDER do
-            local layer=LAYER_ORDER[i]
-            if not want_layer(layer) and ready_map[layer] then
-                release_layer(layer)
+    local function mark_uploaded(layer,ns,key)
+        local id=ns .. ':' .. key
+        uploading[id]=nil
+        if uploaded_map[id] then return end
+        uploaded_map[id]=true
+        upload_uploaded_n=upload_uploaded_n+1
+        local ls=layer_state[layer]
+        if ls then
+            ls.done=(ls.done or 0)+1
+            if (ls.total or 0)>0 and ls.done>=ls.total then
+                ready_map[layer]=true
             end
         end
+    end
+
+    local function enqueue_clip(layer,ns,key)
+        local id=ns .. ':' .. key
+        if uploaded_map[id] or uploading[id] then return false end
+        uploading[id]=true
+        upload_queued_n=upload_queued_n+1
+        local q=upload_q
+        q[#q+1]={ns=ns,layer=layer,key=key,retry_at=0,tries=0}
+        return true
+    end
+
+    -- Move a demanded clip to the queue head (or enqueue it there once) without duplicating.
+    local function prioritize_clip(layer,ns,key)
+        local id=ns .. ':' .. key
+        if uploaded_map[id] then return false end
+        local q=upload_q
+        local found=nil
+        for i=1,#q do
+            local e=q[i]
+            if e.ns==ns and e.key==key then found=i; break end
+        end
+        if found then
+            local e=table.remove(q,found)
+            e.retry_at=0
+            table.insert(q,1,e)
+            uploading[id]=true
+            return true
+        end
+        uploading[id]=nil
+        uploading[id]=true
+        table.insert(q,1,{ns=ns,layer=layer,key=key,retry_at=0,tries=0})
+        upload_queued_n=upload_queued_n+1
+        return true
+    end
+
+    local function configure_layer(api,layer)
+        local ls=layer_state[layer]
+        local ns=NS_BY_LAYER[layer]
+        local data=DATA_BY_LAYER[layer]
+        if not data or type(data.sounds)~='table' then return false,'no_data' end
+        if not (api.define_format and api.pool and api.upload) then return false,'api_missing' end
+        local ok_f,rf=pcall(api.define_format,ns,data.format)
+        if not ok_f or not rf then
+            return false,'define_format:'..tostring(rf)
+        end
+        local ok_p,rp=pcall(api.pool,ns,POOL_BY_LAYER[layer])
+        if not ok_p or not rp then
+            if type(api.release)=='function' then pcall(api.release,ns) end
+            return false,'pool:'..tostring(rp)
+        end
+        ls.configured=true
+        ls.retry_at=0
+        ls.backoff=LAYER_RETRY_BASE
+        ls.last_why=nil
+        return true
+    end
+
+    local function enqueue_layer_clips(layer)
+        local ls=layer_state[layer]
+        local ns=NS_BY_LAYER[layer]
+        local data=DATA_BY_LAYER[layer]
+        local sounds=data and data.sounds
+        if type(sounds)~='table' then return end
+        local total,done=0,0
+        local missing={}
+        for key in pairs(sounds) do
+            total=total+1
+            local id=ns .. ':' .. key
+            if uploaded_map[id] then
+                done=done+1
+            else
+                missing[#missing+1]=key
+            end
+        end
+        table.sort(missing)
+        ls.total=total
+        ls.done=done
+        for i=1,#missing do
+            enqueue_clip(layer,ns,missing[i])
+        end
+        ls.enqueued=true
+        if total==0 or done>=total then
+            ready_map[layer]=true
+        end
+    end
+
+    local function uploads_allowed_for(layer,now,allow_override)
+        if allow_override==true then return true end
+        if allow_override==false then return false end
+        if not mission_mode_explicit then return true end
+        if not (mission_active and mission_landed) then return false end
+        if layer=='sfx' then return true end
+        if not land_time then return false end
+        return now>=land_time+VOICE_PREWARM_DELAY
+    end
+
+    local function settle_land_pending(now)
+        if land_pending then
+            land_time=now
+            land_pending=false
+        end
+    end
+
+    local function cpu_clock()
+        if type(os)=='table' and type(os.clock)=='function' then return os.clock() end
+        return nil
+    end
+
+    local function pump_uploads(api,now,allow_override)
+        local q=upload_q
+        if #q==0 then return end
+        if upload_frame_now~=now then
+            upload_frame_now=now
+            upload_frame_n=0
+            upload_frame_t0=cpu_clock()
+        end
+        if upload_frame_n>=UPLOAD_PER_FRAME then return end
+        while upload_frame_n<UPLOAD_PER_FRAME and #q>0 do
+            local pick=nil
+            for i=1,#q do
+                local e=q[i]
+                if (e.retry_at or 0)<=now and uploads_allowed_for(e.layer,now,allow_override) then
+                    pick=i
+                    break
+                end
+            end
+            if not pick then break end
+            if upload_frame_n>0 and upload_frame_t0 then
+                local t_now=cpu_clock()
+                if t_now and (t_now-upload_frame_t0)*1000>=UPLOAD_BUDGET_MS then break end
+            end
+            local e=table.remove(q,pick)
+            local data=DATA_BY_LAYER[e.layer]
+            local src=data and data.sounds and data.sounds[e.key]
+            local ok_u,ru
+            if src~=nil then
+                ok_u,ru=pcall(api.upload,e.ns,e.key,src)
+            else
+                ok_u,ru=false,'missing_src'
+            end
+            upload_frame_n=upload_frame_n+1
+            if ok_u and ru then
+                mark_uploaded(e.layer,e.ns,e.key)
+            else
+                upload_failed_n=upload_failed_n+1
+                e.tries=(e.tries or 0)+1
+                local delay=RETRY_BASE*(2^(e.tries-1))
+                if delay>RETRY_MAX then delay=RETRY_MAX end
+                e.retry_at=now+delay
+                e.last_why=tostring(ru)
+                -- Single-clip failure: independent exponential backoff & move to tail (no layer release).
+                q[#q+1]=e
+            end
+        end
+    end
+
+    local function ensure_audio(now,allow_upload)
+        now=tonumber(now) or clock
+        settle_land_pending(now)
+        reconcile_layers()
         if not any_wanted() then
             cur,pending=nil,nil
             return nil
         end
         local m=rawget(_G,'MDL3')
         local api=m and m.audio
+        local gated=(allow_upload~=true) and (allow_upload==false or (mission_mode_explicit and not (mission_active and mission_landed)))
         if owner and owner~=api then
             Cue.release()
         end
         if type(api)~='table' or (tonumber(api.api) or 0)<1 then return nil end
         if not owner then owner=api end
+        if gated then return api end
 
-        for i=1,#LAYER_ORDER do
-            local layer=LAYER_ORDER[i]
-            if want_layer(layer) and not ready_map[layer] and now>=after_map[layer] then
-                after_map[layer]=now+5
-                local ns=NS_BY_LAYER[layer]
-                if prepare_ns(api,ns,DATA_BY_LAYER[layer],POOL_BY_LAYER[layer]) then
-                    ready_map[layer]=true
-                else
-                    pcall(api.release,ns)
+        -- Configure layers in upload priority order; clips are enqueued (not uploaded) here.
+        for i=1,#UPLOAD_PRIORITY do
+            local layer=UPLOAD_PRIORITY[i]
+            if want_layer(layer) and not ready_map[layer] and uploads_allowed_for(layer,now,allow_upload) then
+                local ls=layer_state[layer]
+                if not ls.configured then
+                    if now>=ls.retry_at then
+                        local okc,why=configure_layer(api,layer)
+                        if not okc then
+                            ls.last_why=why
+                            ls.fail_n=(ls.fail_n or 0)+1
+                            ls.retry_at=now+ls.backoff
+                            local nb=ls.backoff*2
+                            if nb>LAYER_RETRY_MAX then nb=LAYER_RETRY_MAX end
+                            ls.backoff=nb
+                        end
+                    end
+                end
+                if ls.configured and not ls.enqueued then
+                    enqueue_layer_clips(layer)
                 end
             end
         end
+        pump_uploads(api,now,allow_upload)
         return api
     end
 
@@ -445,7 +719,23 @@ do
             local layer=LAYER_ORDER[i]
             ready_map[layer]=false
             after_map[layer]=0
+            reset_layer_state(layer)
         end
+        upload_q={}
+        uploading={}
+        uploaded_map={}
+        upload_queued_n=0
+        upload_uploaded_n=0
+        upload_failed_n=0
+        upload_frame_now=nil
+        upload_frame_n=0
+        upload_frame_t0=nil
+        mission_mode_explicit=false
+        mission_active=false
+        mission_landed=false
+        land_time=nil
+        land_pending=false
+        if MSTATE then MSTATE.sfx_refused=0 end
         cur,pending=nil,nil
         caption_state=nil
         jam_denied_until=-1e9
@@ -459,18 +749,32 @@ do
             caption_state=nil
         end
         jam_denied_until=-1e9
+        -- Cancel unfinished queue entries; preserve uploaded_map/ready_map so the next
+        -- mission does not re-upload clips already owned by the live namespace.
+        for i=1,#upload_q do
+            local e=upload_q[i]
+            uploading[e.ns .. ':' .. e.key]=nil
+        end
+        upload_q={}
+        upload_frame_now=nil
+        upload_frame_n=0
+        upload_frame_t0=nil
+        for i=1,#LAYER_ORDER do
+            local ls=layer_state[LAYER_ORDER[i]]
+            if ls then
+                ls.enqueued=false
+                ls.retry_at=0
+                ls.backoff=LAYER_RETRY_BASE
+                ls.last_why=nil
+            end
+        end
         local old_end=keep_outro and MSTATE.ended_playing_until or nil
         MSTATE=fresh_mission()
         if old_end then MSTATE.ended_playing_until=old_end end
     end
 
     function Cue.sync_config()
-        for i=1,#LAYER_ORDER do
-            local layer=LAYER_ORDER[i]
-            if not want_layer(layer) and ready_map[layer] then
-                release_layer(layer)
-            end
-        end
+        reconcile_layers()
         if not any_wanted() then
             Cue.release()
             return
@@ -484,10 +788,10 @@ do
         end
     end
 
-    function Cue.tick_queue(now)
+    function Cue.tick_queue(now,allow_upload)
         now=tonumber(now) or clock
         clock=now
-        local api=ensure_audio(now)
+        local api=ensure_audio(now,allow_upload)
         if not api then return end
 
         if pending and now>pending.expire then pending=nil end
@@ -515,7 +819,8 @@ do
 
         if not cur.active then
             if now<cur.gap_until then return end
-            if not want_layer(step.layer) or not ready_map[step.layer] then
+            local ls=layer_state[step.layer]
+            if not want_layer(step.layer) or not (ready_map[step.layer] or (ls and ls.configured)) then
                 cur.idx=cur.idx+1
                 cur.gap_until=now
                 cur.retry_until=now+0.25
@@ -523,9 +828,16 @@ do
             end
             local ok,ready,why=pcall(api.ready,step.ns,step.key)
             if ok and not ready then
-                if type(why)=='string' and why:find('upload',1,true) then
-                    local src=DATA_BY_LAYER[step.layer].sounds[step.key]
-                    if src then pcall(api.upload,step.ns,step.key,src) end
+                local id=step.ns .. ':' .. step.key
+                if uploaded_map[id] and type(why)=='string'
+                    and (why:find('restart',1,true) or why:find('upload',1,true)) then
+                    -- Native host restarted and dropped the buffer: allow one re-upload.
+                    uploaded_map[id]=nil
+                    if ls and (ls.done or 0)>0 then ls.done=ls.done-1 end
+                    ready_map[step.layer]=false
+                end
+                if not uploaded_map[id] then
+                    prioritize_clip(step.layer,step.ns,step.key)
                 end
                 if now<cur.retry_until then return end
                 cur.idx=cur.idx+1
@@ -1056,30 +1368,47 @@ do
     function Cue.play_hit_sfx(kind,now)
         if not want_sfx() then return false end
         now=tonumber(now) or clock
-        local min_gap=(kind=='kill' or kind=='head') and 0.05 or 0.08
+        if mission_mode_explicit and not (mission_active and mission_landed) then return false end
+        local min_gap
+        if kind=='hit' then min_gap=0.14
+        elseif kind=='weakspot' then min_gap=0.12
+        elseif kind=='head' then min_gap=0.10
+        elseif kind=='kill' then min_gap=0.12
+        else return false end
         if now<(MSTATE.cd_hit_sfx or 0) then return false end
         local key,scale
         if kind=='kill' then key,scale='sfx_kill_confirm',0.85
         elseif kind=='head' then key,scale='sfx_headshot',0.75
         elseif kind=='weakspot' then key,scale='sfx_weakspot',0.60
-        elseif kind=='hit' then key,scale='sfx_tick',0.38
-        else return false end
+        else key,scale='sfx_tick',0.38 end
         local api=ensure_audio(now)
-        if not api or not ready_map.sfx then return false end
+        if not api then return false end
+        local ls=layer_state.sfx
+        if not (ready_map.sfx or (ls and ls.configured)) then return false end
         local src=DATA_BY_LAYER.sfx and DATA_BY_LAYER.sfx.sounds and DATA_BY_LAYER.sfx.sounds[key]
         if not src then return false end
+        local id=NS_SFX .. ':' .. key
         local okr,rdy,why=pcall(api.ready,NS_SFX,key)
         if okr and not rdy then
-            if type(why)=='string' and why:find('upload',1,true) then
-                pcall(api.upload,NS_SFX,key,src)
+            if uploaded_map[id] and type(why)=='string'
+                and (why:find('restart',1,true) or why:find('upload',1,true)) then
+                uploaded_map[id]=nil
+                if ls and (ls.done or 0)>0 then ls.done=ls.done-1 end
+                ready_map.sfx=false
+            end
+            if not uploaded_map[id] then
+                prioritize_clip('sfx',NS_SFX,key)
             end
             return false
         end
-        local okp=pcall(api.play,NS_SFX,key,{role='sfx',volume=vol_for('sfx',scale)})
-        if okp then
+        local okp,res,why2=pcall(api.play,NS_SFX,key,{role='sfx',volume=vol_for('sfx',scale)})
+        if okp and res then
             MSTATE.cd_hit_sfx=now+min_gap
             return true
         end
+        -- Play failure (pcall error / false / no_free_voice): longer backoff, quiet counter.
+        MSTATE.cd_hit_sfx=now+0.22
+        MSTATE.sfx_refused=(MSTATE.sfx_refused or 0)+1
         return false
     end
 
@@ -1223,6 +1552,7 @@ do
         if type(st)~='table' then return end
         local now=tonumber(st.now) or clock
         clock=now
+        in_mission_live=(st.in_mission==true and st.landed==true)
         if not any_wanted() then
             if owner then Cue.release() end
             return
@@ -1310,6 +1640,49 @@ do
         return now<jam_denied_until
     end
 
+    -- Main module hook: explicit mission-phase control for upload/prewarm gating.
+    -- active=false stops new config/enqueue/upload without releasing live buffers.
+    -- active=true,landed=true starts sfx immediately and voice layers after 10s.
+    function Cue.set_mission_active(active,landed,now)
+        local act=active and true or false
+        local lnd=act and landed and true or false
+        local was_explicit=mission_mode_explicit
+        local prev_active,prev_landed=mission_active,mission_landed
+        mission_mode_explicit=true
+        mission_active=act
+        mission_landed=lnd
+        if not act then
+            mission_landed=false
+            land_time=nil
+            land_pending=false
+            return true
+        end
+        if lnd and not (was_explicit and prev_active and prev_landed) then
+            local t=tonumber(now)
+            if t then
+                land_time=t
+                land_pending=false
+            else
+                land_time=nil
+                land_pending=true
+            end
+        elseif not lnd then
+            land_time=nil
+            land_pending=false
+        end
+        return true
+    end
+
+    function Cue.upload_stats()
+        return {
+            queued=upload_queued_n,
+            uploaded=upload_uploaded_n,
+            failed=upload_failed_n,
+            sfx_refused=MSTATE.sfx_refused or 0,
+            pending=#upload_q,
+        }
+    end
+
     function Cue.debug_state()
         return {
             owner=owner~=nil,
@@ -1329,6 +1702,13 @@ do
             ns_vo_ext=NS_VO_EXT,
             ns_radio_ext=NS_RADIO_EXT,
             ns_easter=NS_EASTER,
+            in_mission_live=in_mission_live,
+            mission_active=mission_active,
+            mission_landed=mission_landed,
+            mission_mode_explicit=mission_mode_explicit,
+            land_time=land_time,
+            upload_pending=#upload_q,
+            upload_stats=Cue.upload_stats(),
         }
     end
 end

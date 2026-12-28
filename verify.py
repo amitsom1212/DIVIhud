@@ -1,4 +1,4 @@
-"""Verify DIVIhud 2.7.1 (borda / ofl public) ZIPs, MITNC-1.0, zero-CJK public docs, and ui_lang tests."""
+"""Verify DIVIhud 2.8.10 (borda / ofl public) ZIPs, MITNC-1.1, zero-CJK public docs, and ui_lang tests."""
 import argparse
 import json
 import re
@@ -21,11 +21,11 @@ def verify_archive(path, font_profile="borda"):
     original_manifest = json.loads(base["manifest.json"])
     manifest = json.loads(release["manifest.json"])
     assert UUID(manifest["Guid"]) == UUID(original_manifest["Guid"])
-    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 23
+    assert type(manifest["Version"]) is int and manifest["Version"] == original_manifest["Version"] + 24
     assert "DIVIhud" in manifest["Name"] and VERSION in manifest["Name"]
-    assert "licenses/MITNC-1.0.txt" in release, "Both builds must ship licenses/MITNC-1.0.txt"
-    mitnc_text = release["licenses/MITNC-1.0.txt"].decode("utf-8")
-    assert "MITNC-1.0" in mitnc_text and "Anthropic" in mitnc_text and "NO CLAUDE" in mitnc_text
+    assert "licenses/MITNC-1.1.txt" in release, "Both builds must ship licenses/MITNC-1.1.txt"
+    mitnc_text = release["licenses/MITNC-1.1.txt"].decode("utf-8")
+    assert "MITNC-1.1" in mitnc_text and "No Capture License" in mitnc_text and "LicenseRef-MITNC-1.1" in mitnc_text
     assert "licenses/HolographicHUD-scan-shader-AUTH.txt" in release, "Both builds must ship scan_root authorization notice"
     auth_text = release["licenses/HolographicHUD-scan-shader-AUTH.txt"].decode("utf-8")
     assert "Ahkmenrah" in auth_text and "HolographicHUD" in auth_text and "scan_root" in auth_text
@@ -35,7 +35,7 @@ def verify_archive(path, font_profile="borda"):
         assert "POI_LIST.md" in release, "Public OFL ZIP must ship English POI_LIST.md"
         assert "兴趣点清单.md" not in release, "Public OFL ZIP must not ship Chinese 兴趣点清单.md"
         cjk_pat = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
-        for doc_name in ("manifest.json", "README.md", "CHANGELOG.md", "POI_LIST.md", "licenses/MITNC-1.0.txt", "licenses/HolographicHUD-scan-shader-AUTH.txt"):
+        for doc_name in ("manifest.json", "README.md", "CHANGELOG.md", "POI_LIST.md", "licenses/MITNC-1.1.txt", "licenses/HolographicHUD-scan-shader-AUTH.txt"):
             text = release[doc_name].decode("utf-8")
             assert "borda" not in text.lower(), f"Public {doc_name} must not mention Borda"
             cleaned = text.replace("@肥仔Aigo_Channel", "").replace("好，你直接用就行", "")
@@ -276,13 +276,16 @@ def verify_lua(src, names, font_profile="borda"):
     cases = re.findall(r"^    add\(\d+,.+\)$", src, re.M)
     assert len(cases) == 76 and driver.count("-- @catalog_cases") == 1
     driver = driver.replace("-- @catalog_cases", "\n".join(cases))
+    # Keep verify_hud.lua untouched on disk; adapt its hardcoded version assertion to this build.
+    driver = driver.replace("assert(hud.mod.version == '2.8.9' and hud.mod.name == 'DIVIhud')",
+                            f"assert(hud.mod.version == '{VERSION}' and hud.mod.name == 'DIVIhud')")
     frames = lua.execute(driver, lambda: lua.execute(test_source), names.__contains__, font_profile)
     print("POI scan and rendering passed for all catalog entries, composite sites, refresh deduplication and 101 sites.")
     print("Standard Lua 5.1 checks passed: default logging, multiplayer join/host changes, settings and pure TD2 layers.")
     print("SHD Joint Tactical Channel tests passed: 6 NS / 183 ADPCM clips, 170 bilingual captions, 9 speakers, "
           "Shuffle Bag non-repeat, Fish Tacos continuity, friendly-fire HOTFIX disabled, tiered idle 60s/120s, "
           "per-layer release, 307ms latency safe placement, and all 2.6.3-2.8.2 regressions.")
-    print(f"DIVIhud {VERSION} ({font_profile}) tests passed: EN-only/ZH/BI, MITNC-1.0, live-fixes, RawData facts & lively motion.")
+    print(f"DIVIhud {VERSION} ({font_profile}) tests passed: EN-only/ZH/BI, MITNC-1.1, live-fixes, RawData facts & lively motion.")
     return frames
 
 

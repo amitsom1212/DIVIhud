@@ -584,7 +584,16 @@ local canvases = { 'canvas', 'canvas_waist', 'canvas_target', 'canvas_top' }
 
 function M3.drop()
     if M3.scan3d and type(M3.scan3d.drop) == 'function' then
-        pcall(M3.scan3d.drop, false)
+        -- 2.8.10 (A-3 fix): Only destroy GPU/mesh handles when their owning world is still alive.
+        local alive = false
+        local sr = rawget(_G, 'stingray') or rawget(_G, 's3d')
+        local st = (type(M3.scan3d.state) == 'function') and M3.scan3d.state() or nil
+        if sr and type(sr.Application) == 'table' and type(sr.Application.main_world) == 'function'
+            and type(st) == 'table' and st.world ~= nil then
+            local okw, w = pcall(sr.Application.main_world)
+            alive = okw and w ~= nil and st.world == w
+        end
+        pcall(M3.scan3d.drop, alive, sr)
     end
     for _, key in ipairs(canvases) do
         local cv = M3[key]
@@ -872,8 +881,9 @@ local function text(s, x, y, size, c, a, align)
         bycolor.n = bycolor.n + 1
     end
 
-    -- [1.0.67] 描边三档：0 关（1 次绘制）/ 1 单阴影（2 次）/ 2 标准四向（5 次）
+    -- 2.8.10 (P0 perf): Low Overhead caps text outline at 1 (2x) instead of 4-way (5x).
     local t = math.floor(tonumber(CFG.text_outline) or 0)
+    if CFG.perf_preset == 'low' and t > 1 then t = 1 end
     if t == t and t > 0 then
         if t == 1 then
             put_text(s, x + 1, y + 1, opts_shadow, size)
@@ -2290,6 +2300,7 @@ function M3.arc_draw(state, g)
     ctx.cam_sig = state.cam_sig or M3.cam_sig
     ctx.perf_low = (CFG.perf_preset == 'low')
     ctx.now = tonumber(state.now) or 0
+    ctx.me_pos = state.me_pos or state.position
     if has_strikes then
         M3.guard.run('arc_strikes', Arc.draw_strikes, ctx, strikes, obs)
     end
@@ -2301,6 +2312,17 @@ function M3.arc_draw(state, g)
     end
 end
 
+function M3._safe_sub(now, tag, fn, a, b, c)
+    local ok, err = pcall(fn, a, b, c)
+    if not ok then
+        M3.sub_err_t = M3.sub_err_t or {}
+        if (M3.sub_err_t[tag] or -99) <= now - 5 then
+            M3.sub_err_t[tag] = now
+            if M3.log then M3.log('M3: sub-error [' .. tag .. ']: ' .. tostring(err), true) end
+        end
+    end
+end
+
 function M3.hud(state)
     if not M3.canvas or M3.failed then return end
     local perf_on = (CFG.debug_log == true)
@@ -2309,18 +2331,8 @@ function M3.hud(state)
     local base = M3.canvas
     M3.hidden = false
     local now = tonumber(state.now) or 0
-    local function safe_sub(tag, fn, a, b, c)
-        local ok, err = pcall(fn, a, b, c)
-        if not ok then
-            M3.sub_err_t = M3.sub_err_t or {}
-            if (M3.sub_err_t[tag] or -99) <= now - 5 then
-                M3.sub_err_t[tag] = now
-                if M3.log then M3.log('M3: sub-error [' .. tag .. ']: ' .. tostring(err), true) end
-            end
-        end
-    end
 
-    safe_sub('motion', Motion.update, state)
+    M3._safe_sub(now, 'motion', Motion.update, state)
     local ok_g, g = pcall(Waist.layout, state)
     if not ok_g or type(g) ~= 'table' then
         if M3.log then M3.log('M3: layout error: ' .. tostring(g), true) end
@@ -2340,8 +2352,8 @@ function M3.hud(state)
         local okb = pcall(base.begin, base)
         if okb then
             M3.canvas = base
-            safe_sub('rim', Materials.rim, M3.effects)
-            safe_sub('waist_geom', draw_waist_geometry, state, g)
+            M3._safe_sub(now, 'rim', Materials.rim, M3.effects)
+            M3._safe_sub(now, 'waist_geom', draw_waist_geometry, state, g)
             pcall(base.finish, base)
             M3.static_at, M3.dirty = now, false
             M3.slow_x, M3.slow_y, M3.slow_s, M3.slow_h = g.x, g.y, g.s, g.h
@@ -2357,7 +2369,7 @@ function M3.hud(state)
         local okw = pcall(waist.begin, waist)
         if okw then
             M3.canvas = waist
-            safe_sub('waist_labels', draw_waist_labels, state, g)
+            M3._safe_sub(now, 'waist_labels', draw_waist_labels, state, g)
             pcall(waist.finish, waist)
         end
     end
@@ -2366,13 +2378,13 @@ function M3.hud(state)
         local okp = pcall(top.begin, top)
         if okt and okp then
             M3.canvas = top
-            safe_sub('hologram', Hologram.draw, state, g)
-            safe_sub('warn', Hologram.draw_warning, state, g)
+            M3._safe_sub(now, 'hologram', Hologram.draw, state, g)
+            M3._safe_sub(now, 'warn', Hologram.draw_warning, state, g)
             if M3.scan3d and M3.scan3d.step then
                 local want_s3 = (CFG.pulse_3d ~= false) or (CFG.pulse_3d_rings ~= false) or (CFG.holo_pillars ~= false)
                 if want_s3 or not M3._scan3d_idle then
                     if not want_s3 then M3._scan3d_idle = true else M3._scan3d_idle = false end
-                    safe_sub('scan3d', M3.scan3d.step, state)
+                    M3._safe_sub(now, 'scan3d', M3.scan3d.step, state)
                 end
             end
             if M3.pulse and M3.pulse.draw and CFG.pulse_scan ~= false then
@@ -2381,13 +2393,13 @@ function M3.hud(state)
                     if not M3._noop_proj then M3._noop_proj = function() return nil end end
                     pfn = M3._noop_proj
                 end
-                safe_sub('pulse', M3.pulse.draw, state, g, pfn)
+                M3._safe_sub(now, 'pulse', M3.pulse.draw, state, g, pfn)
             end
             if M3.arc_draw then
-                safe_sub('arc', M3.arc_draw, state, g)
+                M3._safe_sub(now, 'arc', M3.arc_draw, state, g)
             end
-            safe_sub('comms', comms_subtitle, state, g)
-            safe_sub('combat', draw_combat, state)
+            M3._safe_sub(now, 'comms', comms_subtitle, state, g)
+            M3._safe_sub(now, 'combat', draw_combat, state)
         end
         if okt then pcall(target.finish, target) end
         if okp then pcall(top.finish, top) end
@@ -2898,7 +2910,7 @@ end
      不使用 ffi、不读写进程内存、不读取任何敌人数据。
      ============================================================ ]]
 
-local M = { name = 'DIVIhud', version = '2.8.9', author = 'local' }
+local M = { name = 'DIVIhud', version = '2.8.10', author = 'local' }
 
 -- 0.14.13：UI 探针总开关。0.14.4~0.14.12 为了找「地图开着」的信号加了一堆 dump，
 -- 结论是拿不到（键盘 / 光标 / aim / MDL3 绑定 全部试过）。正式版关掉，不再往日志里灌东西；
@@ -3788,18 +3800,22 @@ local function register_settings()
     return true
 end
 
+-- Forward-declare S so maybe_register() never references a nil global when MDL3.settings loads late.
+local S
+
 -- MDL3 可能比本 MOD 晚加载 / 选项页尚未就绪：最多每 1.5 秒重试一次
 local function maybe_register()
     if OPT.registered then return end
-    if (S.now - OPT.last_try) <= 1.5 then return end
-    OPT.last_try = S.now
+    local now = (type(S) == 'table' and tonumber(S.now)) or 0
+    if (now - (OPT.last_try or -99)) <= 1.5 then return end
+    OPT.last_try = now
     pcall(register_settings)
 end
 
 Render.log = log   -- 让 hud_render 里的 E1 试验也能写日志
 if RenderM3 then RenderM3.log = log end
 
-local S = {
+S = {
     enabled        = false,
     on_update_seen = false,
     now            = 0,
@@ -4084,21 +4100,28 @@ function M.refresh_ammo()
         S.reserve  = mags and math.floor(mags) or nil
     end
 
-    -- 背包类型（1 秒缓存）：D.backpacks() 给出 type，'guard_dog' = 护卫犬
-    --   （护卫犬的 count/max 是背包自己的，无人机弹量在 fill 里，不能当武器弹箱）
+    -- 背包类型（复用 tick 的 1s 缓存 S.backpacks，避免重复调用 D.backpacks()）
     if (S.pack_at or -1) == -1 or (S.now or 0) - (S.pack_at or -1) > 1.0 then
         S.pack_at = S.now or 0
         S.pack_type, S.pack_fill = nil, nil
-        local d = rawget(_G, 'HD2Data')
-        if type(d) == 'table' and type(d.backpacks) == 'function' then
-            local ok, arr = pcall(d.backpacks)
-            if ok and type(arr) == 'table' then
-                for _, row in ipairs(arr) do
-                    if type(row) == 'table' and row.is_local and type(row.backpack) == 'table' then
-                        S.pack_type = row.backpack.type
-                        S.pack_fill = tonumber(row.backpack.fill)
-                        break
-                    end
+        local arr = S.backpacks
+        if type(arr) ~= 'table' and S.in_mission == true and not S.ui_open then
+            local d = rawget(_G, 'HD2Data')
+            if type(d) == 'table' and type(d.backpacks) == 'function' then
+                local ok, rows = pcall(d.backpacks)
+                if ok and type(rows) == 'table' then
+                    arr = rows
+                    S.backpacks = rows
+                    S.backpacks_at = S.now or 0
+                end
+            end
+        end
+        if type(arr) == 'table' then
+            for _, row in ipairs(arr) do
+                if type(row) == 'table' and row.is_local and type(row.backpack) == 'table' then
+                    S.pack_type = row.backpack.type
+                    S.pack_fill = tonumber(row.backpack.fill)
+                    break
                 end
             end
         end
@@ -4358,7 +4381,8 @@ function M.refresh_multiplayer(hub)
     if not squad then
         S.players, S.players_t = nil, nil
     elseif (S.team_ready or S.team_supported == false) and now >= (S.players_t or 0) then
-        S.players_t = now + 0.05
+        -- 2.8.10 (P0 perf): Drop players(true) from 20Hz to 3Hz (2Hz in Low Overhead) to cut E_BUDGET.
+        S.players_t = now + ((CFG.perf_preset == 'low') and 0.50 or 0.33)
         local players = TeamNet.call(hub, 'players', true)
         S.players = nil  -- Never carry the previous snapshot across an error or missing result.
         if type(players) == 'table' then
@@ -4816,10 +4840,22 @@ local function hud_world_paused(w)
         local had = S.hud_world ~= nil
         S.hud_world = w
         S.hud_world_t = now
+        -- 2.8.10 (A-1 / A-5 fix): Always wipe cached camera handles whenever main_world changes.
+        M._clear_cam_cache()
         if had and enemy_clear then pcall(enemy_clear) end
         return true
     end
     return (now - (S.hud_world_t or -1e9)) < 3.0
+end
+
+function M._clear_cam_cache()
+    S.cam_cache, S.cam_frame, S.cam_world = nil, nil, nil
+    S.cam_rescan_t, S.cam_pick_cam, S.cam_pick_n, S.cam_pick_t, S.cam_pick_err = nil, nil, nil, nil, nil
+    S.active_cam_pos, S.active_cam_fwd = nil, nil
+    if RenderM3 then
+        RenderM3.active_cam_pos = nil
+        RenderM3.cam_sig = nil
+    end
 end
 
 function M3.index_field(obj, key)
@@ -4877,10 +4913,15 @@ function M.get_camera()
     local cache_key = cam_seq or now
     local cache_mode = cam_seq and 'render_seq' or 'tick_now'
     S.cam_cache_mode = cache_mode
-    if S.cam_frame == cache_key and S.cam_cache then return S.cam_cache, sr end
     local okw, w = pcall(sr.Application.main_world)
-    if not okw or not w then return nil end
+    if not okw or not w then
+        M._clear_cam_cache()
+        return nil
+    end
     if hud_world_paused(w) then return nil end
+    -- 2.8.10 (A-1 fix): Cached camera handle MUST match live main_world() and never bypass pause check.
+    if S.cam_frame == cache_key and S.cam_cache and S.cam_world == w then return S.cam_cache, sr end
+    if S.cam_world ~= nil and S.cam_world ~= w then M._clear_cam_cache() end
 
     -- 2.8.9 (P0 perf fix): Decouple per-frame pose validation of the cached active camera
     -- handle from enumerating all ~41 `core/units/camera` units!
@@ -5027,6 +5068,11 @@ function M.get_camera()
         end
         cam = S.cam_pick_cam
         if not cam then
+            -- 2.8.10: During high-altitude hellpod drop (z > 800m) don't blindly pick an arbitrary
+            -- secondary camera that yields depth ~1500m; wait for debug_camera_pose match instead.
+            local pl = S.player
+            local pz = type(pl) == 'table' and type(pl.position) == 'table' and tonumber(pl.position.z) or nil
+            if pz and pz > 800 then return nil end
             for _, u in pairs(units) do cu = u; break end
             local okf, c1 = pcall(sr.Unit.camera, cu, 1)
             if not okf or not c1 then return nil end
@@ -6058,7 +6104,9 @@ local function enemy_update(e, dead)
     r.frac = new_max > 0 and math.max(0, math.min(1, hp / new_max)) or 0
     r.size = enemy_tier(new_max) * 1000000 + new_max
     r.last = now
-    r.unit = tonumber(e.unit_id) or r.unit
+    -- 2.8.10 (A-2 fix): Never mix integer hub unit_id into r.unit (reserved for Stingray userdata).
+    local uid = tonumber(e.unit_id)
+    if uid then r.hub_uid = uid end
     r.kind = e.kind or r.kind
     r.entity = e.entity_id or r.entity
     if force then r.force_t = now end
@@ -6481,6 +6529,7 @@ function M.reset_mission_state(preserve_ending)
     M3.effects,M3.waist_health=nil,nil
     M.reset_multiplayer()
     S.strat_catalog, S.strat_catalog_at = nil, nil
+    M._clear_cam_cache()
     q_clear()
     S.dmg = {}
     S.dmg_pending = {}
@@ -6864,11 +6913,15 @@ local function enemy_live_update(now)
     local bound = 0
     for _, r in pairs(ENEMY.pool) do
         if r ~= ENEMY.current and not enemy_struct_kind(r.kind) then
+            -- 2.8.10 (A-2 fix): Strict userdata guard + fail-closed Unit.alive check.
+            if r.unit ~= nil and type(r.unit) ~= 'userdata' then
+                r.unit = nil
+            end
             if r.unit then
-                local alive = true
+                local alive = false
                 if type(sr.Unit.alive) == 'function' then
                     local oka, a = pcall(sr.Unit.alive, r.unit)
-                    if oka and a == false then alive = false end
+                    alive = (oka and a == true)
                 end
                 local okp, p = false, nil
                 if alive then okp, p = pcall(sr.Unit.world_position, r.unit) end
@@ -7475,7 +7528,6 @@ local function draw()
             S.flash_until=0
             S.incoming,S.call_ids,S.pips={},{},{}
         end
-        pcall(Cue.tick_queue, S.now)
         draw_why(why)
         if RenderM3 and RenderM3.clear then pcall(RenderM3.clear) end
         return
@@ -7520,7 +7572,7 @@ local function draw()
     ST.aim_raw   = S.aim_raw
     ST.project_fn = M3.project_fn
     ST.avatar_unit = S.player and S.player.unit or nil
-    ST.world = S.hud_world
+    ST.world = w or S.hud_world
     ST.me_pos = S.player and S.player.position or S.aim_cam or nil
     ST.jammers = Places and Places.cache and Places.cache.jammers or nil
     ST.ui_open = S.ui_open and true or false
@@ -8300,6 +8352,26 @@ function M.wm_update(now)
     -- 1.0.61：换图 / 换队长（主机迁移）后 3 秒内不做任何引擎直读。
     -- 迁移时旧 session / 旧世界对象正在销毁，此时 game_object_exists / objects_owned_by
     -- 这类原生调用踩到半销毁对象会直接崩（pcall 拦不住原生 AV）。
+    -- 2.8.10 (A-7 fix): Never touch Network/GameSession outside mission, while UI open,
+    -- or when live main_world() differs from S.hud_world or is still settling (<3s).
+    if not (S.in_mission == true and S.landed == true and not S.ui_open) then
+        M.wm_reset()
+        S.wm_text, S.wm_mode, S.wm_ammo, S.wm_zero = nil, nil, nil, nil
+        return
+    end
+    do
+        local sr_wm = rawget(_G, 'stingray') or rawget(_G, 's3d')
+        local w_now = nil
+        if sr_wm and type(sr_wm.Application) == 'table' and type(sr_wm.Application.main_world) == 'function' then
+            local okw, wv = pcall(sr_wm.Application.main_world)
+            if okw then w_now = wv end
+        end
+        if not w_now or w_now ~= S.hud_world then
+            M.wm_reset()
+            S.wm_text, S.wm_mode, S.wm_ammo, S.wm_zero = nil, nil, nil, nil
+            return
+        end
+    end
     local wt = S.hud_world_t
     if wt ~= nil and (S.now - wt) < 3.0 then
         if S.wm_mode or S.wm_ammo or S.wm_zero then
@@ -8409,7 +8481,62 @@ local function tick(dt)
     if not dt or dt <= 0 or dt > 0.5 then dt = 1 / 60 end
     S.now = S.now + dt
 
-    -- 音频队列推进：即使在暂停绘制/开图期间也不卡串联播报与资源释放
+    -- 2.8.10 (P0 Mission Gate + A-4): Sample mission() up front (2Hz in ship, 10Hz in mission).
+    -- Outside mission: freeze all audio/camera/enemy/aim/player/wm/window/draw/GC work.
+    local d0 = rawget(_G, 'HD2Data')
+    if S.mission_t_check == nil or S.now >= S.mission_t_check then
+        S.mission_t_check = S.now + ((S.in_mission == true) and 0.1 or 0.5)
+        if type(d0) == 'table' and type(d0.mission) == 'function' then
+            local okm, mg = pcall(d0.mission)
+            if okm and type(mg) == 'table' then
+                S.mission_fail_n = 0
+                local inside = (mg.in_mission == true)
+                S.m_now = tonumber(mg.now)
+                if inside ~= S.in_mission then
+                    local was_in = (S.in_mission == true)
+                    S.landed, S.settle, S.mission_t, S.lastpos = false, 0, 0, nil
+                    M.reset_mission_state(was_in)
+                    M._clear_cam_cache()
+                    if not inside then
+                        S.squad_strats, S.squad_strat_ready, S.squad_tab_seen = nil, nil, nil
+                        S.backpacks, S.backpacks_at = nil, nil
+                    else
+                        S.next_refresh = 0
+                    end
+                    S.in_mission = inside
+                end
+            else
+                S.mission_fail_n = (S.mission_fail_n or 0) + 1
+                if S.mission_fail_n >= 30 and S.in_mission == true then
+                    S.in_mission, S.landed = false, false
+                    S.settle, S.mission_t, S.lastpos = 0, 0, nil
+                    M.reset_mission_state(true)
+                    M._clear_cam_cache()
+                end
+            end
+        else
+            S.mission_fail_n = (S.mission_fail_n or 0) + 1
+            if S.mission_fail_n >= 30 and S.in_mission == true then
+                S.in_mission, S.landed = false, false
+                M.reset_mission_state(true)
+                M._clear_cam_cache()
+            end
+        end
+    end
+    if S.in_mission ~= true then
+        if type(Cue.set_mission_active) == 'function' then Cue.set_mission_active(false, false) end
+        if not S._ship_gate_cleared then
+            S._ship_gate_cleared = true
+            M._clear_cam_cache()
+            S.hud_world, S.hud_world_t = nil, nil
+            if RenderM3 and RenderM3.clear then pcall(RenderM3.clear) end
+        end
+        return
+    end
+    S._ship_gate_cleared = false
+    if type(Cue.set_mission_active) == 'function' then Cue.set_mission_active(true, S.landed == true) end
+
+    -- 音频队列推进：仅在任务中执行（飞船期由 Mission Gate 冻结）
     M3.guard.run('cue_tick', Cue.tick_queue, S.now)
 
     -- Slice 1 (P0): Adaptive 120 <-> 30 Hz fx gate (decoupled from Hub data sampling rate)
@@ -8425,12 +8552,6 @@ local function tick(dt)
         if RenderM3 then pcall(RenderM3.reset) end
         log('hud: 退避结束，恢复绘制')
     end
-
-    -- 0.14.0 修：d0 必须在**函数作用域**里取。
-    -- 原来它声明在 10Hz 块内，而 20Hz 队友列表刷新块在块外引用 d0：
-    -- 队友框架开关一打开，那行就变成 nil.players，每帧抛异常、
-    -- 被 on_update 的 pcall 吞掉 → tick 死在 draw() 之前 → 整块 HUD 不显示。
-    local d0 = rawget(_G, 'HD2Data')
 
     -- Data Hub 看门狗：失败/重启期间不再每帧请求，清掉旧画面；恢复后强制刷新。
     if S.now >= (S.hub_next or 0) then
@@ -8484,7 +8605,7 @@ local function tick(dt)
     -- 角色坐标还用 10Hz 的旧值会让判据抖动（这就是「时好时坏」的来源）。
     do
         local now30 = S.now or 0
-        if now30 >= (S.aim_t or 0) then
+        if not S.ui_open and now30 >= (S.aim_t or 0) then
             S.aim_t = now30 + 1 / 30
             M.refresh_player()
             M.refresh_aim()
@@ -8541,8 +8662,7 @@ local function tick(dt)
     end
 
 
-    -- 0.14.94：100ms 冲一次合并队列（无订阅时先补订阅，失败走退避）
-    hub_try_attach()
+    -- 0.14.94：100ms 冲一次合并队列（不再重复调用 hub_try_attach）
     if S.now >= (S.q_next or 0) then
         S.q_next = S.now + FLUSH_DT
         q_flush()
@@ -8578,31 +8698,8 @@ local function tick(dt)
 
     -- 10Hz 刷新数据
     if S.now >= S.next_refresh then
-        -- d0 已在 tick 开头取过（0.14.0：修 20Hz 块引用了块外 d0 的 bug）
+        -- d0 已在 tick 开头取过，S.in_mission 由顶部 Mission Gate 唯一维护（不重复调用 d0.mission()）
         local p = S.player
-        -- 是否在任务中（飞船里不显示 HUD）
-        if type(d0) == 'table' and type(d0.mission) == 'function' then
-            local okm, m = pcall(d0.mission)
-            if okm and type(m) == 'table' then
-                local inside = m.in_mission and true or false
-                S.m_now = tonumber(m.now)   -- 0.14.5：只看日志，判断结算时任务计时会不会停
-                if inside ~= S.in_mission then
-                    -- 进入任务：重新判定落地；离开任务：清状态
-                    S.landed = false
-                    S.settle = 0
-                    S.mission_t = 0
-                    S.lastpos = nil
-                    -- 进出任务都清一遍任务级数据（离开任务时若正在播任务结束结算语音则保留尾音）
-                    M.reset_mission_state(not inside)
-                    if not inside then
-                        S.squad_strats = nil
-                        S.squad_strat_ready = nil
-                        S.squad_tab_seen = nil
-                    end
-                end
-                S.in_mission = inside
-            end
-        end
         M.flow_check()
         -- ESC 菜单 / TAB 地图：光标可见或输入被冻结时隐藏 HUD；关闭后重建画布
         local sr0 = rawget(_G, 'stingray') or rawget(_G, 's3d')
@@ -8613,20 +8710,17 @@ local function tick(dt)
             if okc and type(v) == 'boolean' then cur = v end
         end
         S.cur_now = cur
-        -- 0.14.7：光标可能读的是「类表」而不是真正的窗口。
-        -- Window.get_main_window() 拿到的窗口才是游戏窗口，两个值都记下来对比。
-        pcall(function()
-            if type(sr0) ~= 'table' or type(sr0.Window) ~= 'table' then return end
-            local W = sr0.Window
-            if type(W.get_main_window) ~= 'function' then return end
-            local mw = W.get_main_window()
-            if mw == nil then return end
-            local ok2, v2 = pcall(W.show_cursor, mw)
-            if ok2 and type(v2) == 'boolean' and v2 ~= S.cur_main then
-                S.cur_main = v2
-                log('cursor: main_window=' .. tostring(v2) .. ' class=' .. tostring(cur))
+        -- 0.14.7：光标检查（零闭包，仅在菜单判断期间运行）。
+        if type(win) == 'table' and type(win.get_main_window) == 'function' then
+            local okmw, mw = pcall(win.get_main_window)
+            if okmw and mw ~= nil and type(win.show_cursor) == 'function' then
+                local ok2, v2 = pcall(win.show_cursor, mw)
+                if ok2 and type(v2) == 'boolean' and v2 ~= S.cur_main then
+                    S.cur_main = v2
+                    log('cursor: main_window=' .. tostring(v2) .. ' class=' .. tostring(cur))
+                end
             end
-        end)
+        end
         -- 0.14.6：TAB 状态记录（只写日志）。上一版探针证实 Keyboard.pressed 存在且返回
         -- boolean，这里把三种取值都打出来，确认按下 TAB 时到底哪个会变。
         if UI_PROBE and type(sr0) == 'table' and type(sr0.Keyboard) == 'table' then
@@ -8720,9 +8814,11 @@ local function tick(dt)
         local hidden = cur_ok or (S.frozen == true and S.landed == true)
         if hidden ~= S.ui_open then
             S.ui_open = hidden
+            -- 2.8.10 (P0 crash fix): ESC open/close during "Return to Ship Alone" (worlds 7->8)
+            -- MUST NOT call RenderM3.reset() / destroy GPU buffers. Clear caches & mark dirty instead!
+            M._clear_cam_cache()
             if hidden then
                 if RenderM3 and RenderM3.clear then pcall(RenderM3.clear) end
-                -- TAB 地图会同步队友战备；同步到后框架从 3 格功能图标切到 4 格战备
                 pcall(refresh_stratagems)
                 S.squad_tab_seen = true
                 if S.squad_strats and next(S.squad_strats) ~= nil then
@@ -8731,11 +8827,17 @@ local function tick(dt)
                 log(string.format('ui: menu open (cursor=%s frozen=%s stuck=%s)',
                     tostring(cur), tostring(S.frozen), tostring(cur_stuck)))
             else
-                if RenderM3 then pcall(RenderM3.reset) end
+                if RenderM3 then
+                    if RenderM3.failed or not RenderM3.canvas then
+                        pcall(RenderM3.reset)
+                    else
+                        RenderM3.dirty = true
+                        RenderM3.waist_sig = nil
+                    end
+                end
                 pcall(refresh_stratagems)
-                -- 关闭地图/菜单后回到 3 格功能图标（针剂/弹药/背包）
                 S.squad_strat_ready = false
-                log('ui: menu close; renderer reset')
+                log('ui: menu close; cache cleared & dirty marked')
             end
             S.ui_log_t = S.now
         end
@@ -8787,7 +8889,9 @@ local function tick(dt)
                 end
             end
         end
-        if type(d0.backpacks) == 'function' then
+        if not S.ui_open and type(d0.backpacks) == 'function'
+            and ((S.backpacks_at or -1) == -1 or (S.now or 0) - (S.backpacks_at or -1) >= 0.5) then
+            S.backpacks_at = S.now or 0
             local okb, bp = pcall(d0.backpacks)
             if okb and type(bp) == 'table' then S.backpacks = bp end
         end
@@ -8889,11 +8993,21 @@ local function tick(dt)
         if (CFG.enemy_hp and CFG.enemy_hp.aim_only_one ~= false) and mcur then
             S.overhead = nil
         else
-            local list, n = {}, 0
-            local cand, cn = {}, 0
+            local list = M3._oh_list; if not list then list = {}; M3._oh_list = list end
+            local cand = M3._oh_cand; if not cand then cand = {}; M3._oh_cand = cand end
+            for i = #list, 1, -1 do list[i] = nil end
+            for i = #cand, 1, -1 do cand[i] = nil end
+            local n, cn = 0, 0
             local now = S.now or 0
             local hold = tonumber(CFG.enemy_hp and CFG.enemy_hp.overhead_hold) or 2.0
             local maxn = math.min(8, tonumber(CFG.enemy_hp and CFG.enemy_hp.overhead_max) or 4)
+            -- 2.8.10 (P1 horde throttle): Cap overhead cards aggressively when >= 16 enemies are active.
+            local ps = M3.pulse and type(M3.pulse.state) == 'function' and M3.pulse.state() or nil
+            local horde = (tonumber(ENEMY.n) or 0) >= 16 or (ps and (tonumber(ps.ent_n) or 0) >= 16)
+            if horde then
+                local cap = (CFG.perf_preset == 'low') and 1 or 2
+                if maxn > cap then maxn = cap end
+            end
             local cross_x = tonumber(S.cross_sx) or tonumber(S.cross_x)
             local cross_y = tonumber(S.cross_sy) or tonumber(S.cross_y)
             -- 同一只的部件/根会各建一条记录，主卡已经画了它，头顶条就别再画一遍
@@ -8954,7 +9068,8 @@ local function tick(dt)
             -- 优先级：离准星越近越先留；再做一遍"锚点不重叠"筛选，最后截到上限。
             -- 怪多的时候就不会一圈血条把本体全盖住。
             if cn > 1 then
-                table.sort(cand, function(a, b) return a.d2 < b.d2 end)
+                if not M3._oh_cmp then M3._oh_cmp = function(a, b) return a.d2 < b.d2 end end
+                table.sort(cand, M3._oh_cmp)
             end
             local gap_x = tonumber(CFG.enemy_hp and CFG.enemy_hp.overhead_declutter_x) or 40
             local gap_y = tonumber(CFG.enemy_hp and CFG.enemy_hp.overhead_declutter_y) or 52
@@ -9010,7 +9125,12 @@ local function tick(dt)
                 end
             end
         end
-        if type(d0) == 'table' and type(d0.marks) == 'function' then
+        -- Reuse pulse.lua marks when available to avoid duplicate D.marks() calls.
+        local pm = (CFG.pulse_scan ~= false and M3.pulse and type(M3.pulse.state) == 'function')
+            and M3.pulse.state() or nil
+        if pm and type(pm.marks) == 'table' then
+            S.voice_marks = pm.marks
+        elseif type(d0) == 'table' and type(d0.marks) == 'function' then
             local okm, mk = pcall(d0.marks)
             S.voice_marks = (okm and type(mk) == 'table') and mk or nil
         else
@@ -9106,6 +9226,10 @@ function M.on_enable()
     S.health_show = nil
     S.autoq_good = 0
     S.boosters = nil
+    S.hud_world, S.hud_world_t = nil, nil
+    S.mission_t_check, S.mission_fail_n, S._ship_gate_cleared = nil, 0, false
+    S.backpacks, S.backpacks_at = nil, nil
+    M._clear_cam_cache()
     -- [1.0.64] 启用时也从干净的任务级状态开始（原先只清渲染，弹药/伤害/血量表还留着上一局）
     M.reset_mission_state()
     if RenderM3 then pcall(RenderM3.reset) end
@@ -9268,25 +9392,13 @@ end
 
 function M.on_update(_, dt)
     S.on_update_seen = true
-    -- 2.8.9: Avoid combat full-GC hitches! Use gentle incremental step (2Hz) in mission,
-    -- and allow full collect only out-of-mission when heap > 180MB (>=45s apart).
-    -- Safely skips if host sandbox disables `collectgarbage`.
-    if type(collectgarbage) == 'function' then
+    -- 2.8.10 (A-6 fix): Only run gentle incremental GC while enabled, in mission, and UI closed.
+    -- Never trigger full STW collectgarbage('collect') during ship idle or scene transitions.
+    if S.enabled and S.in_mission == true and not S.ui_open and type(collectgarbage) == 'function' then
         local now = S.now or 0
         if (S.gc_t or 0) <= now then
             S.gc_t = now + 0.5
-            pcall(collectgarbage, 'step', S.in_mission and 800 or 2000)
-            if not S.in_mission and (S.gc_force or 0) <= now then
-                local okc, kb = pcall(collectgarbage, 'count')
-                local mb = (okc and type(kb) == 'number') and (kb / 1024) or 0
-                local last = S.gc_full_t or -1e9
-                if mb > 180 and (now - last) >= 45 then
-                    S.gc_full_t = now
-                    S.gc_force = now + 10
-                    pcall(collectgarbage, 'collect')
-                    log(string.format('gc: collect at %.0f MB (out of mission)', mb))
-                end
-            end
+            pcall(collectgarbage, 'step', 600)
         end
     end
     maybe_register()
@@ -9302,11 +9414,17 @@ function M.on_update(_, dt)
 end
 
 function M.on_disable()
+    if type(Cue.set_mission_active) == 'function' then Cue.set_mission_active(false, false) end
     Cue.release()
     S.enabled = false
+    S.in_mission, S.landed = false, false
+    S.hud_world, S.hud_world_t = nil, nil
+    S.mission_t_check, S.mission_fail_n, S._ship_gate_cleared = nil, 0, false
+    M._clear_cam_cache()
     M.reset_mission_state()
     if RenderM3 then pcall(RenderM3.reset) end
     M.detach_subs()
+    if type(M.wm_reset) == 'function' then pcall(M.wm_reset) end
     S.q = nil
     S.q_idx = nil
     S.incoming = {}

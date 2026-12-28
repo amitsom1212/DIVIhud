@@ -119,12 +119,26 @@ do
         }, ' ')
     end
 
-    local function has_native_api(sr)
+    -- Cache probe results by `sr` identity: S3.step calls has_native_api every frame,
+    -- and the 12+ pcall probes plus 16-field api_diag concat were pure per-frame waste.
+    -- `diag` is only built on failure (or on the first explicit diagnostic call), so
+    -- verify_hud.lua's direct S3.has_native_api(...) checks still receive full detail.
+    local sr_cache = setmetatable({}, { __mode = 'k' })
+
+    local function has_native_api(sr, force_diag)
+        local hit = (sr ~= nil) and sr_cache[sr] or nil
+        if hit then
+            local ok, PM, RB, W, V3 = hit.ok, hit.PM, hit.RB, hit.W, hit.V3
+            local diag
+            if not ok or force_diag then
+                diag = api_diag(sr, PM, RB, W, V3)
+            end
+            return ok, PM, RB, W, V3, diag
+        end
         local PM = pick_ns(sr, 'ProceduralMesh')
         local RB = pick_ns(sr, 'RenderBuffer')
         local W = pick_ns(sr, 'World')
         local V3 = pick_ns(sr, 'Vector3')
-        local diag = api_diag(sr, PM, RB, W, V3)
         local ok = is_ns(PM) and is_ns(RB) and is_ns(W)
         if ok then
             ok = callable(member(PM, 'create'))
@@ -139,6 +153,13 @@ do
                 and callable(member(RB, 'update_buffer'))
                 and callable(member(W, 'spawn_unit'))
                 and callable(V3)
+        end
+        if sr ~= nil then
+            sr_cache[sr] = { ok = ok, PM = PM, RB = RB, W = W, V3 = V3 }
+        end
+        local diag
+        if not ok or force_diag then
+            diag = api_diag(sr, PM, RB, W, V3)
         end
         return ok, PM, RB, W, V3, diag
     end
@@ -293,7 +314,10 @@ do
         return u, b, sk
     end
 
-    S3.has_native_api = has_native_api
+    -- Direct callers (verify_hud.lua diagnostics) always receive the full diag string.
+    function S3.has_native_api(sr)
+        return has_native_api(sr, true)
+    end
 
     local function fill_fx_buffer(quads, count, now)
         local fv = st.fx_v
@@ -519,37 +543,52 @@ do
     end
 
     function S3.drop(world_alive, sr)
-        sr = sr or rawget(_G, 'stingray') or rawget(_G, 's3d')
-        local PM = pick_ns(sr, 'ProceduralMesh')
-        local RB = pick_ns(sr, 'RenderBuffer')
-        local W = pick_ns(sr, 'World')
-        local pm_destroy = member(PM, 'destroy')
-        local w_destroy = member(W, 'destroy_unit')
-        local rb_destroy_buffer = member(RB, 'destroy_buffer')
-        local rb_destroy_description = member(RB, 'destroy_description')
-        if st.fx_mesh and world_alive and callable(pm_destroy) then
-            pcall(pm_destroy, st.fx_mesh)
-        end
-        if st.mesh and world_alive and callable(pm_destroy) then
-            pcall(pm_destroy, st.mesh)
-        end
-        if st.host and world_alive and st.world and callable(w_destroy) and unit_alive(sr, st.host) then
-            pcall(w_destroy, st.world, st.host)
-        end
-        if st.fx_ib and callable(rb_destroy_buffer) then
-            pcall(rb_destroy_buffer, st.fx_ib)
-        end
-        if st.fx_vb and callable(rb_destroy_buffer) then
-            pcall(rb_destroy_buffer, st.fx_vb)
-        end
-        if st.ib and callable(rb_destroy_buffer) then
-            pcall(rb_destroy_buffer, st.ib)
-        end
-        if st.vb and callable(rb_destroy_buffer) then
-            pcall(rb_destroy_buffer, st.vb)
-        end
-        if st.decl and callable(rb_destroy_description) then
-            pcall(rb_destroy_description, st.decl)
+        -- A-3 (P0 crash): when the world is already dead, NO native destroy call may
+        -- be issued (RB.destroy_* / PM.destroy / W.destroy_unit); only drop Lua refs.
+        -- When the world is alive, hide still-visible meshes before destroying them.
+        if world_alive then
+            sr = sr or rawget(_G, 'stingray') or rawget(_G, 's3d')
+            local PM = pick_ns(sr, 'ProceduralMesh')
+            local RB = pick_ns(sr, 'RenderBuffer')
+            local W = pick_ns(sr, 'World')
+            local pm_destroy = member(PM, 'destroy')
+            local w_destroy = member(W, 'destroy_unit')
+            local rb_destroy_buffer = member(RB, 'destroy_buffer')
+            local rb_destroy_description = member(RB, 'destroy_description')
+            local set_vis = member(PM, 'set_visibility')
+            local ctx = member(PM, 'MO_VIEWPORT_CONTEXT')
+            if callable(set_vis) then
+                if st.fx_mesh and st.fx_shown then
+                    pcall(set_vis, st.fx_mesh, ctx, false)
+                end
+                if st.mesh and st.shown then
+                    pcall(set_vis, st.mesh, ctx, false)
+                end
+            end
+            if st.fx_mesh and callable(pm_destroy) then
+                pcall(pm_destroy, st.fx_mesh)
+            end
+            if st.mesh and callable(pm_destroy) then
+                pcall(pm_destroy, st.mesh)
+            end
+            if st.host and st.world and callable(w_destroy) and unit_alive(sr, st.host) then
+                pcall(w_destroy, st.world, st.host)
+            end
+            if st.fx_ib and callable(rb_destroy_buffer) then
+                pcall(rb_destroy_buffer, st.fx_ib)
+            end
+            if st.fx_vb and callable(rb_destroy_buffer) then
+                pcall(rb_destroy_buffer, st.fx_vb)
+            end
+            if st.ib and callable(rb_destroy_buffer) then
+                pcall(rb_destroy_buffer, st.ib)
+            end
+            if st.vb and callable(rb_destroy_buffer) then
+                pcall(rb_destroy_buffer, st.vb)
+            end
+            if st.decl and callable(rb_destroy_description) then
+                pcall(rb_destroy_description, st.decl)
+            end
         end
         st.world, st.host, st.decl, st.vb, st.ib, st.mesh = nil, nil, nil, nil, nil, nil
         st.fx_vb, st.fx_ib, st.fx_mesh, st.fx_shown, st.fx_failed = nil, nil, nil, false, false
@@ -749,7 +788,7 @@ do
         local sr = sr_override or state.sr or rawget(_G, 'stingray') or rawget(_G, 's3d')
         local world = state.world
         local log_fn = M3.scan3d_log
-        local api_ok, PM, RB, W, V3, diag = has_native_api(sr)
+        local api_ok, PM, RB, W, V3 = has_native_api(sr)
         local low = (CFG.perf_preset == 'low')
 
         -- Mirror Pulse wave trigger seamlessly if Pulse fired externally (e.g. manual_trigger)
@@ -792,7 +831,9 @@ do
                 if api_ok then
                     reason = 'world nil'
                 else
-                    reason = (not world and 'world nil; ' or '') .. (diag or 'API unavailable')
+                    -- Build the 16-field diag string only once on the first failure log.
+                    local d = diag or api_diag(sr, PM, RB, W, V3)
+                    reason = (not world and 'world nil; ' or '') .. d
                 end
                 pcall(log_fn, 'scan3d: unavailable, skipped (' .. reason .. ')')
             end

@@ -23,6 +23,7 @@ do
     local COLOR_ORANGE = { 233, 130, 49 }  -- #E98231 tactical orange
     local COLOR_DANGER = { 185, 60, 76 }   -- #B93C4C restrained dark red
 
+    Arc.STRIKE_MAX_DIST = 120  -- skip strike projection/draw at >= 120 m from me_pos
     Arc.MAX_RANGE = 115
     Arc.MAX_STEPS = 120
     Arc.DEFAULT_STEPS = 110
@@ -677,6 +678,37 @@ do
     -- farther points (or near-plane rejection) fall back to ctx.project.
     local _strike_basis = {}
     local _strike_active = nil
+    local _strike_me = nil          -- cached {x,y,z} player position for distance cull
+    local _culled_strikes = 0       -- regression counter exposed via Arc.stats()
+    local _segs_reduced = false     -- low preset or strike_count >= 3
+
+    function Arc.stats()
+        return { culled_strikes = _culled_strikes }
+    end
+
+    -- Distance from me_pos to a strike anchor (falls back to ctx.me_pos).
+    -- Returns nil when no valid player position exists, so nothing is culled.
+    local function strike_dist(px, py, pz)
+        local mp = _strike_me
+        if not (mp and px and py) then return nil end
+        local dx, dy = px - mp[1], py - mp[2]
+        local d2 = dx * dx + dy * dy
+        if pz and mp[3] then
+            local dz = pz - mp[3]
+            d2 = d2 + dz * dz
+        end
+        if d2 ~= d2 or d2 == huge then return nil end
+        return sqrt(d2)
+    end
+
+    local function strike_too_far(px, py, pz)
+        local d = strike_dist(px, py, pz)
+        if d and d >= Arc.STRIKE_MAX_DIST then
+            _culled_strikes = _culled_strikes + 1
+            return true
+        end
+        return false
+    end
 
     local function proj_active(ctx, x, y, z)
         local b = _strike_active
@@ -1045,18 +1077,18 @@ do
 
     -- Very low-alpha caution hatch corner ticks at the danger edge; only when
     -- the host supplied ctx.caution_img (drawn as tiny rect strokes, alpha <= 55).
+    local HATCH_CORNERS = { {}, {}, {}, {} }
     local function draw_caution_hatches(ctx, obstacles, x, y, radius)
         if not ctx.caution_img or not (callable(ctx.caution_img) or callable(ctx.rect)) then return end
         if not (x and y and radius and radius > 3) then return end
         local alpha = 42
         if alpha > 55 then alpha = 55 end
         local arm = max(4, min(9, radius * 0.28))
-        local corners = {
-            { x - radius, y - radius, 1, 1 },
-            { x + radius, y - radius, -1, 1 },
-            { x - radius, y + radius, 1, -1 },
-            { x + radius, y + radius, -1, -1 },
-        }
+        local corners = HATCH_CORNERS
+        corners[1][1], corners[1][2], corners[1][3], corners[1][4] = x - radius, y - radius, 1, 1
+        corners[2][1], corners[2][2], corners[2][3], corners[2][4] = x + radius, y - radius, -1, 1
+        corners[3][1], corners[3][2], corners[3][3], corners[3][4] = x - radius, y + radius, 1, -1
+        corners[4][1], corners[4][2], corners[4][3], corners[4][4] = x + radius, y + radius, -1, -1
         if callable(ctx.caution_img) then
             for i = 1, 4 do
                 local c = corners[i]
@@ -1090,23 +1122,38 @@ do
     -- ----------------------------------------------------------------
     -- 4a. Handheld throw arc + landing marker + distance plaque
     -- ----------------------------------------------------------------
+    local _throw_pts = {}
+    local THROW_CORNERS = {
+        { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 },
+    }
+    local PLAQUE_ALTS = { {}, {}, {} }
+    local PILLAR_TEXT = { 253, 245, 230 }
+
     function Arc.draw_throw(ctx, arc_data, obstacles)
         if type(ctx) ~= 'table' or type(arc_data) ~= 'table' then return 0 end
         local s = scale_of(ctx)
         local count = 0
 
         -- Warm-white dashed trajectory, every piece clipped against obstacles.
-        local screen_pts = {}
+        -- Reuse module-level scratch slots to avoid per-frame {u,v} allocations.
+        local screen_pts = _throw_pts
+        local sp_n = 0
         local pts = arc_data.pts
         if type(pts) == 'table' then
             for i = 1, #pts do
                 local x, y, z = xyz(pts[i])
                 if x then
                     local u, v = project_ctx(ctx, x, y, z)
-                    if u then screen_pts[#screen_pts + 1] = { u, v } end
+                    if u then
+                        sp_n = sp_n + 1
+                        local slot = screen_pts[sp_n]
+                        if not slot then slot = {}; screen_pts[sp_n] = slot end
+                        slot[1], slot[2] = u, v
+                    end
                 end
             end
         end
+        for i = #screen_pts, sp_n + 1, -1 do screen_pts[i] = nil end
         local th_arc = max(1, 1.35 * s)
         count = count + stroke_polyline(ctx, obstacles, screen_pts, th_arc, COLOR_ARC, 235, true, 7 * s, 5 * s)
 
@@ -1114,8 +1161,8 @@ do
         local lx, ly, lz = xyz(arc_data.land)
         local lu, lv
         if lx then lu, lv = project_ctx(ctx, lx, ly, lz) end
-        if not lu and #screen_pts > 0 then
-            lu, lv = screen_pts[#screen_pts][1], screen_pts[#screen_pts][2]
+        if not lu and sp_n > 0 then
+            lu, lv = screen_pts[sp_n][1], screen_pts[sp_n][2]
         end
         if lu then
             local th_land = max(1, 1.45 * s)
@@ -1123,9 +1170,7 @@ do
 
             -- Four corner brackets around the ring (screen-space frame).
             local half, arm = 10.5 * s, 3.6 * s
-            local corners = {
-                { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 },
-            }
+            local corners = THROW_CORNERS
             for i = 1, 4 do
                 local cx, cy = corners[i][1], corners[i][2]
                 local x0, y0 = lu + cx * half, lv + cy * half
@@ -1155,9 +1200,10 @@ do
             local tx, ty = lu + 13 * s, lv - 20 * s
             if point_blocked(tx, ty, obstacles) then
                 -- Try alternate anchor spots so the plaque never sits on the waist/subtitles.
-                local alts = {
-                    { lu - 13 * s, lv - 20 * s }, { lu + 13 * s, lv + 20 * s }, { lu - 13 * s, lv + 20 * s },
-                }
+                local alts = PLAQUE_ALTS
+                alts[1][1], alts[1][2] = lu - 13 * s, lv - 20 * s
+                alts[2][1], alts[2][2] = lu + 13 * s, lv + 20 * s
+                alts[3][1], alts[3][2] = lu - 13 * s, lv + 20 * s
                 for i = 1, 3 do
                     if not point_blocked(alts[i][1], alts[i][2], obstacles) then
                         tx, ty = alts[i][1], alts[i][2]
@@ -1194,7 +1240,9 @@ do
             end
         end
         if not center_z then center_z = 0 end
+        if center_x and strike_too_far(center_x, center_y, center_z) then return end
         local prev_basis = strike_basis_push(ctx, center_x, center_y, center_z)
+        local env_segs = _segs_reduced and 18 or 30
 
         -- Thin dashed envelope (circle or capsule) + separate danger ring.
         if type(env) == 'table' then
@@ -1202,16 +1250,16 @@ do
             if env.shape == 'capsule' and radius and radius > 0 then
                 local ax, ay, az = xyz(env.a)
                 local bx, by, bz = xyz(env.b)
-                if ax and bx then
-                    draw_dashed_world_capsule(ctx, obstacles, ax, ay, az, bx, by, bz, radius, 30,
+                if ax and bx and not strike_too_far(ax, ay, az) and not strike_too_far(bx, by, bz) then
+                    draw_dashed_world_capsule(ctx, obstacles, ax, ay, az, bx, by, bz, radius, env_segs,
                         max(1, 1.0 * s), COLOR_ORANGE, 90, s)
                 end
             else
                 local ex, ey, ez
                 if type(env.center) == 'table' then ex, ey, ez = xyz(env.center) end
                 if not ex then ex, ey, ez = xyz(env.a) end
-                if ex and radius and radius > 0 then
-                    draw_dashed_world_circle(ctx, obstacles, ex, ey, ez, radius, 30,
+                if ex and radius and radius > 0 and not strike_too_far(ex, ey, ez) then
+                    draw_dashed_world_circle(ctx, obstacles, ex, ey, ez, radius, env_segs,
                         max(1, 1.0 * s), COLOR_ORANGE, 90, s)
                 end
             end
@@ -1219,7 +1267,7 @@ do
 
         local danger = finite(st.danger)
         if danger and danger > 0 and center_x then
-            draw_dashed_world_circle(ctx, obstacles, center_x, center_y, center_z, danger, 30,
+            draw_dashed_world_circle(ctx, obstacles, center_x, center_y, center_z, danger, env_segs,
                 max(1, 1.0 * s), COLOR_DANGER, 125, s)
 
             -- Optional low-alpha caution hatches on the danger edge.
@@ -1233,19 +1281,21 @@ do
             end
         end
 
-        -- Up to 12 upcoming barrage points as thin orange rings.
+        -- Up to 8 (12 on high preset) upcoming barrage points as thin orange rings.
         if type(st.next) == 'table' then
             local drawn = 0
+            local n_limit = _segs_reduced and 8 or 12
+            local n_segs = _segs_reduced and 6 or 10
             for i = 1, #st.next do
-                if drawn >= 12 then break end
+                if drawn >= n_limit then break end
                 local p = st.next[i]
                 local px, py = xyz2(p)
                 local pz = center_z
                 if type(p) == 'table' and finite(p.z) then pz = finite(p.z) end
-                if px then
+                if px and not strike_too_far(px, py, pz) then
                     local u, v = proj_active(ctx, px, py, pz)
                     if u then
-                        stroke_ring_screen(ctx, obstacles, u, v, 4.3 * s, 10, max(1, 1.0 * s), COLOR_ORANGE, 225)
+                        stroke_ring_screen(ctx, obstacles, u, v, 4.3 * s, n_segs, max(1, 1.0 * s), COLOR_ORANGE, 225)
                         drawn = drawn + 1
                     end
                 end
@@ -1256,17 +1306,18 @@ do
         local flights = st.in_flight
         if type(flights) == 'table' then
             local drawn = 0
+            local f_limit = _segs_reduced and 8 or 12
             for i = 1, #flights do
-                if drawn >= 12 then break end
+                if drawn >= f_limit then break end
                 local p = flights[i]
                 local px, py = xyz2(p)
                 local pz = center_z
                 if type(p) == 'table' and finite(p.z) then pz = finite(p.z) end
-                if px then
+                if px and not strike_too_far(px, py, pz) then
                     local u, v = proj_active(ctx, px, py, pz)
                     if u then
                         local th_w = max(1, 1.15 * s)
-                        stroke_ring_screen(ctx, obstacles, u, v, 5.2 * s, 10, th_w, COLOR_DANGER, 200)
+                        stroke_ring_screen(ctx, obstacles, u, v, 5.2 * s, _segs_reduced and 6 or 10, th_w, COLOR_DANGER, 200)
                         local r = 3.4 * s
                         stroke_seg(ctx, obstacles, u - r, v - r, u + r, v + r, th_w, COLOR_DANGER, 215)
                         stroke_seg(ctx, obstacles, u - r, v + r, u + r, v - r, th_w, COLOR_DANGER, 215)
@@ -1293,6 +1344,8 @@ do
         local ax, ay, az = tx, ty, tz
         if not (ax and ay and az) then ax, ay, az = fx, fy, fz end
         if not (ax and ay and az) then ax, ay, az = xyz(st.target) end
+        if ax and strike_too_far(ax, ay, az) then return end
+        if fx and strike_too_far(fx, fy, fz) then fx, fy, fz = nil, nil, nil end
         local prev_basis = strike_basis_push(ctx, ax, ay, az)
 
         if fx and tx then
@@ -1319,14 +1372,16 @@ do
         -- Pattern / strike points as small orange rings + center ticks.
         local pts = st.points
         local drawn = 0
+        local p_limit = _segs_reduced and 12 or 24
+        local p_segs = _segs_reduced and 6 or 10
         if type(pts) == 'table' then
             for i = 1, #pts do
-                if drawn >= 24 then break end
+                if drawn >= p_limit then break end
                 local px, py, pz = xyz(pts[i])
-                if px then
+                if px and not strike_too_far(px, py, pz) then
                     local u, v = proj_active(ctx, px, py, pz)
                     if u then
-                        stroke_ring_screen(ctx, obstacles, u, v, 3.6 * s, 10, max(1, 1.0 * s), COLOR_ORANGE, 210)
+                        stroke_ring_screen(ctx, obstacles, u, v, 3.6 * s, p_segs, max(1, 1.0 * s), COLOR_ORANGE, 210)
                         local tick = 1.5 * s
                         stroke_seg(ctx, obstacles, u - tick, v, u + tick, v, max(1, 1.0 * s), COLOR_ORANGE, 190)
                         stroke_seg(ctx, obstacles, u, v - tick, u, v + tick, max(1, 1.0 * s), COLOR_ORANGE, 190)
@@ -1340,7 +1395,7 @@ do
         if drawn == 0 then
             local gx, gy, gz = xyz(st.target)
             if not gx then gx, gy, gz = tx, ty, tz end
-            if gx then
+            if gx and not strike_too_far(gx, gy, gz) then
                 local u, v = proj_active(ctx, gx, gy, gz)
                 if u then
                     stroke_ring_screen(ctx, obstacles, u, v, 5.2 * s, 12, th, COLOR_ORANGE, 220)
@@ -1355,7 +1410,7 @@ do
         if not px and type(st.envelope) == 'table' then
             px, py, pz = xyz(st.envelope.center)
         end
-        if not px then return end
+        if not px or strike_too_far(px, py, pz) then return end
         local prev_basis = strike_basis_push(ctx, px, py, pz)
         local u, v = proj_active(ctx, px, py, pz)
         if not u then _strike_active = prev_basis; return end
@@ -1373,9 +1428,22 @@ do
     local TD2_AMBER = { 232, 108, 42 }
     local COMPASS_WHITE = { 248, 250, 252 }
     local COMPASS_SHADOW = { 10, 12, 16 }
+    -- File-level static helper (was a per-frame closure inside draw_strat_pillar).
+    local function world_ring(ctx, obstacles, px, py, zz, rr, segs, th, col_r, a_r)
+        local pu, pv
+        for i = 0, segs do
+            local ang = (i / segs) * 2 * pi
+            local nu, nv = proj_active(ctx, px + cos(ang) * rr, py + sin(ang) * rr, zz)
+            if pu and nu and (i % 2 == 1) then
+                stroke_seg(ctx, obstacles, pu, pv, nu, nv, th, col_r, a_r)
+            end
+            pu, pv = nu, nv
+        end
+    end
     local function draw_strat_pillar(ctx, obstacles, s, px, py, pz, r_m, eta_s)
         if not (px and py) then return end
         pz = pz or 0
+        if strike_too_far(px, py, pz) then return end
         local prev_basis = strike_basis_push(ctx, px, py, pz)
         local rad = max(1.6, min(6.0, tonumber(r_m) or 2.2))
         local u0, v0 = proj_active(ctx, px, py, pz + 0.08)
@@ -1389,28 +1457,17 @@ do
         end
         -- Lower & upper dual dashed caution rings (skipped when 3D scan landing ring is live)
         if ctx.scan3d_strikes_live ~= true then
-            local segs = 16
-            local function world_ring(zz, rr, col_r, a_r)
-                local pu, pv
-                for i = 0, segs do
-                    local ang = (i / segs) * 2 * math.pi
-                    local nu, nv = proj_active(ctx, px + math.cos(ang) * rr, py + math.sin(ang) * rr, zz)
-                    if pu and nu and (i % 2 == 1) then
-                        stroke_seg(ctx, obstacles, pu, pv, nu, nv, th, col_r, a_r)
-                    end
-                    pu, pv = nu, nv
-                end
-            end
-            world_ring(pz + 0.08, rad, amber, 200)
-            world_ring(pz + 1.35, rad * 0.72, COMPASS_WHITE, 155)
+            local segs = _segs_reduced and 10 or 16
+            world_ring(ctx, obstacles, px, py, pz + 0.08, rad, segs, th, amber, 200)
+            world_ring(ctx, obstacles, px, py, pz + 1.35, rad * 0.72, segs, th, COMPASS_WHITE, 155)
         end
         -- Compact countdown tag (00:03)
         if eta_s and eta_s > 0 and eta_s < 600 and u1 then
             local lbl = string.format('%02d:%02d', floor(eta_s / 60), floor(eta_s % 60 + 0.5))
             if type(ctx.glyph) == 'function' then
-                ctx.glyph(lbl, u1, v1 - 14 * s, 11 * s, { 253, 245, 230 }, 235, 'center', nil, true)
+                ctx.glyph(lbl, u1, v1 - 14 * s, 11 * s, PILLAR_TEXT, 235, 'center', nil, true)
             elseif type(ctx.label) == 'function' then
-                ctx.label(lbl, u1, v1 - 14 * s, 11 * s, { 253, 245, 230 }, 235, 'center')
+                ctx.label(lbl, u1, v1 - 14 * s, 11 * s, PILLAR_TEXT, 235, 'center')
             end
         end
         _strike_active = prev_basis
@@ -1641,6 +1698,42 @@ do
         if type(ctx) ~= 'table' or type(strikes) ~= 'table' then return 0 end
         local s = scale_of(ctx)
         _strike_active = nil
+        _culled_strikes = 0
+
+        -- Resolve player position for far-strike culling; missing ctx.me_pos never culls (no stale pulse fallback).
+        local mp = ctx.me_pos
+        local mx, my, mz = xyz(mp)
+        if mx then
+            if not _strike_me then _strike_me = {} end
+            _strike_me[1], _strike_me[2], _strike_me[3] = mx, my, mz
+        else
+            _strike_me = nil
+        end
+        local low = (CFG and CFG.perf_preset == 'low')
+        _segs_reduced = low
+
+        -- Count strikes up front for burst-aware segment reduction (strike_count >= 3).
+        local n_strikes = 0
+        local function count_group(g)
+            if type(g) ~= 'table' then return end
+            if g.kind or g.type or g.next or g.position or g.from or g.to
+                or g.center or g.envelope or g.in_flight or g.target then
+                n_strikes = n_strikes + 1
+            else
+                for i = 1, #g do count_group(g[i]) end
+            end
+        end
+        if strikes.kind or strikes.type or strikes.next or strikes.position or strikes.from
+            or strikes.center or strikes.envelope or strikes.in_flight or strikes.target then
+            n_strikes = 1
+        elseif #strikes > 0 then
+            for i = 1, #strikes do count_group(strikes[i]) end
+        else
+            count_group(strikes.barrage or strikes.bombardment)
+            count_group(strikes.eagle)
+            count_group(strikes.orbital)
+        end
+        if n_strikes >= 3 then _segs_reduced = true end
 
         local function dispatch(st, default_kind)
             if type(st) ~= 'table' then return end

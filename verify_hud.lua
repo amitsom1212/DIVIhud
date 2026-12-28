@@ -98,7 +98,7 @@ end
 
 options()
 local hud = load_hud()
-assert(hud.mod.version == '2.8.9' and hud.mod.name == 'DIVIhud')
+assert(hud.mod.version == '2.8.10' and hud.mod.name == 'DIVIhud')
 assert(hud.register())
 local C, R = hud.cfg, hud.renderer
 assert(C.ui_lang == (font_profile == 'ofl' and 'en' or 'bi'), 'unexpected default ui_lang: ' .. tostring(C.ui_lang))
@@ -349,47 +349,47 @@ do
     refresh(21.3)
     assert(#S.boosters == 2)
     fail_players = true
-    refresh(21.37)
+    refresh(21.65)
     assert(S.players == nil)
     fail_players = false
-    refresh(21.44)
+    refresh(22.00)
     assert(#S.players == 2)
 
     -- Same handle, new host and membership. Old native objects are invalid now.
     host, peers, owned, owners = 'two', {'me', 'two'}, {me = 21, two = 22}, {[21] = 'me', [22] = 'two'}
     local reads, requests = native_reads, #pings
-    refresh(21.9)
+    refresh(22.6)
     assert(S.players == nil and S.boosters == nil and S.latency == nil)
     assert(native_reads == reads and #pings == requests)
-    refresh(22.5)
+    refresh(23.2)
     assert(#S.players == 2 and S.players[2].peer == 'two')
     assert(not S.latency.local_host and #S.latency.rows == 1 and pings[#pings] == 'two')
     fail_owner = true
     reads = native_reads
-    refresh(23.1)
+    refresh(23.8)
     assert(#S.boosters == 0 and native_reads == reads)
     fail_owner = false
     fail_peers = true
-    refresh(23.7)
+    refresh(24.4)
     assert(S.players == nil and S.latency == nil and S.boosters == nil)
     fail_peers, in_session = false, false
-    refresh(24.3)
+    refresh(25.0)
     assert(S.team_scope == nil and native_reads == reads)
     in_session = true
     session = 'new'
-    refresh(24.9)
+    refresh(25.6)
     assert(S.team_ready == false)
-    refresh(25.5)
+    refresh(26.2)
     assert(S.team_ready and S.team_scope.session == 'new')
     host = 'me'
     reads, requests = native_reads, #pings
-    refresh(26.1)
+    refresh(26.8)
     assert(not S.latency and not S.boosters and native_reads == reads and #pings == requests)
     fail_ping = true
-    refresh(26.7)
+    refresh(27.4)
     assert(S.latency.local_host and #S.latency.rows == 1 and S.latency.rows[1].ms == nil)
     S.landed = false
-    refresh(26.8)
+    refresh(27.5)
     assert(S.players == nil and S.boosters == nil and S.latency == nil)
     stingray = nil
     S.landed = true
@@ -690,10 +690,10 @@ do
                     or ns=='mods/local/division_hud/radio_ext' or ns=='mods/local/division_hud/easter') and #fmt>0
             end,
             pool=function(ns,roles)
-                if ns=='mods/local/division_hud/sfx' then return roles.sfx==2 end
+                if ns=='mods/local/division_hud/sfx' then return roles.sfx==4 end
                 if ns=='mods/local/division_hud/vo' then return roles.vo==2 end
                 if ns=='mods/local/division_hud/manny' then return roles.manny==1 end
-                if ns=='mods/local/division_hud/vo_ext' then return roles.vo==1 end
+                if ns=='mods/local/division_hud/vo_ext' then return roles.vo==2 end
                 if ns=='mods/local/division_hud/radio_ext' then return roles.radio==1 end
                 if ns=='mods/local/division_hud/easter' then return roles.easter==1 end
                 return false
@@ -949,15 +949,14 @@ do
     C.radio_ext, C.easter_banter, C.easter_freq = true, true, 'low'
     Q.set_rng(function() return 0.05 end)
 
-    -- 1. All 6 namespaces upload with exact voice budget (8 voices total) and api=2 chaining
+    -- 1. All 6 namespaces configure with upgraded voice pool (sfx=4, vo_ext=2) and async 2/frame upload
     make_api(2)
     Q.release()
     Q.reset_mission()
     Q.update(base_st(10.0))
-    assert(pools[NS_SFX].sfx == 2 and pools[NS_VO].vo == 2 and pools[NS_MANNY].manny == 1)
-    assert(pools[NS_VO_EXT].vo == 1 and pools[NS_RADIO_EXT].radio == 1 and pools[NS_EASTER].easter == 1)
-    assert(uploaded[NS_SFX] == 13 and uploaded[NS_VO] == 55 and uploaded[NS_MANNY] == 15)
-    assert(uploaded[NS_VO_EXT] == 34 and uploaded[NS_RADIO_EXT] == 34 and uploaded[NS_EASTER] == 32)
+    assert(pools[NS_SFX].sfx == 4 and pools[NS_VO].vo == 2 and pools[NS_MANNY].manny == 1)
+    assert(pools[NS_VO_EXT].vo == 2 and pools[NS_RADIO_EXT].radio == 1 and pools[NS_EASTER].easter == 1)
+    assert(Q.upload_stats().uploaded <= 2, 'frame-sliced upload must cap at 2 clips/frame')
     assert(keys_of() == 'sfx_tx_start')
     info_state[played[1].h] = 'ended'
     Q.tick_queue(10.10)
@@ -975,13 +974,17 @@ do
     info_state[played[4].h] = 'ended'
     Q.tick_queue(11.10)
     assert(Q.debug_state().cur == nil)
+    -- Pump remaining async upload frames to verify all 183 clips upload cleanly across ticks
+    for fi = 1, 120 do Q.tick_queue(11.10 + fi * 0.02, true) end
+    assert(uploaded[NS_SFX] == 13 and uploaded[NS_VO] == 55 and uploaded[NS_MANNY] == 15)
+    assert(uploaded[NS_VO_EXT] == 34 and uploaded[NS_RADIO_EXT] == 34 and uploaded[NS_EASTER] == 32)
 
     -- 2. Mode switch: sfx releases all VO/radio/easter namespaces; off / on_disable releases all 6
     C.voice_mode = 'sfx'
     Q.sync_config()
     assert(released[NS_VO] == 1 and released[NS_VO_EXT] == 1 and released[NS_RADIO_EXT] == 1 and released[NS_EASTER] == 1 and not released[NS_SFX])
     C.voice_mode = 'td2'
-    Q.tick_queue(10.6)
+    for fi = 1, 100 do Q.tick_queue(14.0 + fi * 0.02, true) end
     assert(Q.debug_state().vo_ready and Q.debug_state().radio_ext_ready and Q.debug_state().easter_ready)
     hud.mod.on_disable()
     assert(released[NS_SFX] == 1 and released[NS_VO] == 2 and released[NS_RADIO_EXT] == 2 and released[NS_EASTER] == 2)
@@ -1183,6 +1186,7 @@ do
     assert(in_set(played[1].key, { 'vx_nemesis', 'vx_prio_tgt', 'vo_hrt', 'rx_k_tgt' }))
 
     -- 9. reset_mission_state keeps uploaded audio pools while clearing mission state
+    for fi = 1, 120 do Q.tick_queue(35.0 + fi * 0.02, true) end
     local up_sfx, up_vo, up_m = uploaded[NS_SFX], uploaded[NS_VO], uploaded[NS_MANNY]
     hud.mod.reset_mission_state()
     assert(Q.debug_state().sfx_ready and Q.debug_state().vo_ready and Q.debug_state().manny_ready)
@@ -3024,6 +3028,131 @@ do
     assert(calls.destroyed_units == 1 and calls.destroyed == 7, 'scan3d cleanup leaked resources, got ' .. tostring(calls.destroyed))
     C.pulse_3d = saved_p3d
     assert(specs['division_hud.pulse_3d'] and specs['division_hud.pulse_3d'].type == 'choice')
+    -- 2.8.10 A-3 regression: S3.drop(false) MUST make zero native destroy calls (RB.destroy_*/PM.destroy/W.destroy_unit)
+    calls.destroyed, calls.destroyed_units = 0, 0
+    C.pulse_3d = true
+    S3.start(220.0, { x = 1, y = 2, z = 3 })
+    assert(S3.step({ now = 220.2, in_mission = true, ui_open = false, world = 'w2', me_pos = { 1, 2, 3 }, cam_pos = { 1, -4, 5 } }, mock_sr))
+    S3.drop(false, mock_sr)
+    assert(calls.destroyed == 0 and calls.destroyed_units == 0, 'A-3: drop(false) must not call native destroy!')
+end
+-- 2.8.10 regression suite: A-1/A-5/A-7, Mission Gate, Horde >=16, Far-Strike >=120m, GUI item budget, Cue throttle
+do
+    local saved_hd2, saved_sr, saved_audio = HD2Data, stingray, MDL3.audio
+    local saved_in_m, saved_landed, saved_ui = S.in_mission, S.landed, S.ui_open
+    local saved_en = S.enabled
+
+    -- (a) A-1 / A-5 / A-7: world switch (7 -> 8) wipes cam_cache & blocks wm_update GameSession calls
+    local gs_calls, w2s_calls = 0, 0
+    local cur_w = 'world_7'
+    stingray = {
+        Application = { main_world = function() return cur_w end },
+        Camera = {
+            world_pose = function() return {} end,
+            world_to_screen = function() w2s_calls = w2s_calls + 1; return { x = 100, y = 100 } end,
+        },
+        World = {
+            units_by_resource = function() return {} end,
+            debug_camera_pose = function() return {} end,
+        },
+        Matrix4x4 = { translation = function() return { x = 0, y = 0, z = 0 } end, forward = function() return { x = 0, y = 1, z = 0 } end },
+        Network = { game_session = function() gs_calls = gs_calls + 1; return 'gs' end, peer_id = function() return 1 end },
+        GameSession = { in_session = function() gs_calls = gs_calls + 1; return true end },
+        Vector3 = function(x, y, z) return { x = x, y = y, z = z } end,
+        Unit = { camera = function() return nil end },
+    }
+    S.cam_cache, S.cam_frame, S.cam_world = 'stale_cam_7', R.cam_seq, 'world_7'
+    S.hud_world, S.hud_world_t = 'world_7', -100
+    S.in_mission, S.landed, S.ui_open = true, true, false
+    cur_w = 'world_8'
+    local c_after = hud.mod.get_camera()
+    assert(c_after == nil and S.cam_cache == nil and w2s_calls == 0, 'A-1: stale cam_7 must be invalidated on world 7->8')
+    hud.mod.wm_update(10.0)
+    assert(gs_calls == 0, 'A-7: wm_update must not touch GameSession during world settle')
+    S.ui_open = true
+    hud.mod.wm_update(20.0)
+    assert(gs_calls == 0, 'A-7: wm_update must not touch GameSession while ESC ui_open')
+
+    -- (b) Mission Gate: 100 frames in ship -> <=5 mission(), ZERO aim/player/window/audio/world calls
+    local mc = { mission = 0, aim = 0, player = 0, win = 0, audio = 0, world = 0 }
+    HD2Data = {
+        state = function() return 'ready' end,
+        mission = function() mc.mission = mc.mission + 1; return { in_mission = false, now = 0 } end,
+        player = function() mc.player = mc.player + 1; return nil end,
+        aim = function() mc.aim = mc.aim + 1; return nil end,
+        on = function() return { unsubscribe = function() end } end,
+    }
+    stingray.Application = { main_world = function() mc.world = mc.world + 1; return nil end }
+    stingray.Window = { get_main_window = function() mc.win = mc.win + 1; return nil end, show_cursor = function() return false end }
+    MDL3.audio = {
+        api = 2,
+        define_format = function() mc.audio = mc.audio + 1; return true end,
+        pool = function() return true end,
+        upload = function() mc.audio = mc.audio + 1; return true end,
+        ready = function() return true end,
+        release = function() end,
+    }
+    S.enabled, S.in_mission, S.mission_t_check, S._ship_gate_cleared = true, nil, nil, false
+    S.cam_cache, S.cam_frame, S.cam_world = 'stale_ship_cam', 123, 'old_w'
+    for i = 1, 100 do hud.mod.on_update(nil, 1 / 60) end
+    assert(mc.mission <= 5 and mc.aim == 0 and mc.player == 0 and mc.win == 0 and mc.audio == 0 and mc.world == 0,
+        'Mission Gate leaked calls in ship!')
+    assert(S.cam_cache == nil, 'Mission Gate must wipe cam_cache on ship entry')
+
+    -- (c) Horde >= 16 priority & far-strike >= 120m culling & simulated GUI count budget
+    local P = hud.pulse
+    local A = hud.arc
+    local horde_list = {}
+    for i = 1, 32 do
+        horde_list[i] = {
+            x = (i % 8 - 4) * 5, y = 20 + i, z = 0, dist = 10 + i,
+            max_health = (i >= 30) and 3000 or 300,
+            tier = (i >= 30) and 5 or 1,
+            name = 'Enemy ' .. i, t = 12.85,
+        }
+    end
+    local saved_preset = C.perf_preset
+    C.perf_preset = 'balanced'
+    local drawn_b = 0
+    P.reset()
+    P.trigger(12.80, 32, false)
+    local p_state = { now = 12.90, in_mission = true, ui_open = false, pulse_entities = horde_list, me_pos = { 0, 0, 0 } }
+    local orig_proj = function(x, y, z) return 960 + x * 4, 540 - y * 2, 10 end
+    R.canvas = R.canvas_top
+    pcall(R.canvas_top.begin, R.canvas_top)
+    P.draw(p_state, { x = 1400, y = 500, total_w = 240, bottom = 600, s = 1 }, orig_proj)
+    local pst = P.stats()
+    assert(pst.horde_active == true and pst.last_drawn_brackets <= P.HORDE_MAX_BRACKETS,
+        'Horde >=16 must cap brackets at <=6, got ' .. tostring(pst.last_drawn_brackets))
+    C.perf_preset = 'low'
+    P.draw(p_state, { x = 1400, y = 500, total_w = 240, bottom = 600, s = 1 }, orig_proj)
+    assert(P.stats().last_drawn_brackets <= P.HORDE_MAX_BRACKETS_LOW,
+        'Low preset horde must cap brackets at <=4')
+    C.perf_preset = saved_preset
+    pcall(R.canvas_top.finish, R.canvas_top)
+
+    -- Far-strike >= 120m culling
+    local a_lines = 0
+    local a_ctx = {
+        line = function() a_lines = a_lines + 1 end,
+        rect = function() a_lines = a_lines + 1 end,
+        glyph = function() a_lines = a_lines + 1 end,
+        label = function() a_lines = a_lines + 1 end,
+        project = function(x, y, z) return 960 + x, 540 + y, 50 end,
+        me_pos = { x = 0, y = 0, z = 0 },
+        s = 1, lang = 'en', now = 1.0,
+    }
+    A.draw_strikes(a_ctx, {
+        { kind = 'orbital', position = { x = 150, y = 0, z = 0 }, blast = 12 },
+        { kind = 'barrage', center = { x = 0, y = 135, z = 0 }, danger = 45, next = { { x = 0, y = 135, z = 0 } } },
+        { kind = 'eagle', from = { x = 200, y = 0, z = 0 }, to = { x = 240, y = 0, z = 0 }, target = { x = 220, y = 0, z = 0 } },
+    }, {})
+    assert(a_lines == 0 and A.stats().culled_strikes >= 3,
+        'Far strikes >=120m must be culled with 0 draws, got lines=' .. tostring(a_lines) .. ' culled=' .. tostring(A.stats().culled_strikes))
+
+    -- Restore globals & state before panorama preview
+    HD2Data, stingray, MDL3.audio = saved_hd2, saved_sr, saved_audio
+    S.in_mission, S.landed, S.ui_open, S.enabled = saved_in_m, saved_landed, saved_ui, saved_en
 end
 state.pulse_wave_t0 = 12.74
 state.pulse_banner_t0 = 12.25

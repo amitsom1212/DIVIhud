@@ -1,4 +1,4 @@
-"""Build Arsenal ZIPs for DIVIhud 2.8.9 (deep performance optimization: camera handle cache, zero-closure vec reads, scan3d dirty/bounds cache, compass 4-pt pinhole basis & Low Overhead preset)."""
+"""Build Arsenal ZIPs for DIVIhud 2.8.10 (ESC solo return-to-ship / world-unload crash hotfix A-1~A-7, maybe_register ordering, strict Mission Gate, players 20Hz->3Hz reuse, monster-wave >=16 priority clipping, far-strike >=120m culling, cue.lua frame-sliced async upload & sfx no_free_voice throttle, MITNC-1.1 license upgrade)."""
 import argparse
 import hashlib
 import importlib.util
@@ -17,8 +17,8 @@ from local_config import get_path
 ROOT = Path(__file__).resolve().parent
 BASE_ZIP = get_path("base_zip", "DIVIHUD_BASE_ZIP", ROOT / "base" / "DivisionHUD-1.0.78.zip")
 OUTPUT_DIR = get_path("output_dir", "DIVIHUD_OUTPUT_DIR", ROOT.parent)
-OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.9.zip"
-OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.9-public.zip"
+OUTPUT = OUTPUT_DIR / "DIVIhud-2.8.10.zip"
+OUTPUT_PUBLIC = OUTPUT_DIR / "DIVIhud-2.8.10-public.zip"
 WORK = get_path("work_dir", "DIVIHUD_WORK_DIR", ROOT / "build")
 BORDA_README = get_path("borda_readme", "DIVIHUD_BORDA_README", ROOT / "README_PUBLIC.md")
 BORDA_POI_LIST = get_path("borda_poi_list", "DIVIHUD_BORDA_POI_LIST", ROOT / "POI_LIST.md")
@@ -29,7 +29,7 @@ HOLOHUD_PATCH0 = get_path(
 )
 SCAN3D_MATERIAL_ID = 0x1A546173117E32AD  # content/HolographicHUD/material/scan_root (authorized 2026-12-24 by Ahkmenrah)
 MOD = "mods/local/division_hud"
-VERSION = "2.8.9"
+VERSION = "2.8.10"
 
 spec = importlib.util.spec_from_file_location("gui_assets", ROOT / "For Modder" / "gui_assets.py")
 gui_assets = importlib.util.module_from_spec(spec)
@@ -256,8 +256,8 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     if scan3d_res is not None:
         patched, gpu = append_extra_resources(patched, gpu, [scan3d_res])
     manifest = json.loads(base["manifest.json"])
-    manifest["Version"] += 23
-    mitnc_bytes = (ROOT / "licenses" / "MITNC-1.0.txt").read_bytes()
+    manifest["Version"] += 24
+    mitnc_bytes = (ROOT / "licenses" / "MITNC-1.1.txt").read_bytes()
     holo_auth_bytes = (ROOT / "licenses" / "HolographicHUD-scan-shader-AUTH.txt").read_bytes()
     if profile == "ofl":
         manifest["Name"] = f"DIVIhud {VERSION} Public (MDL3)"
@@ -268,18 +268,26 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
             "4-color right damage column, 20-segment all-backpack top rail with restrained sweep, "
             "dark-orange pulse scan and threat banner, non-bounce throw arc estimate and D.strikes() markers, "
             "P0 fixed-rect/early-exit/circuit-breaker guards, and 6-namespace SHD Joint Tactical Channel "
-            "(183 TD2 voice/SFX clips, 170 captions). Typeface: Rajdhani (SIL OFL 1.1). License: MITNC-1.0 "
-            "(MIT + NO CLAUDE; third-party game assets belong to Ubisoft/Massive and Arrowhead/SIE). "
+            "(183 TD2 voice/SFX clips, 170 captions). Typeface: Rajdhani (SIL OFL 1.1). License: MITNC-1.1 "
+            "(MIT + No Capture License; third-party game assets belong to Ubisoft/Massive and Arrowhead/SIE). "
             "Original HUD concept credited to @肥仔Aigo_Channel (Bilibili). "
             "3D scan wave shader (`scan_root`) used with direct authorization from Ahkmenrah (HolographicHUD, https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0). "
             "Requires MDL3.6 3.6.0-dev.1 and HD2 Data Hub 0.7.5."
         )
         manifest["Options"][0]["Name"] = "DIVIhud Public"
         manifest["Options"][0]["Description"] = (
-            f"DIVIhud {VERSION} Public - TD2 Dynamic Polish / 3D Holo Scan / Rajdhani (SIL OFL 1.1) / 183 TD2 Audio Clips / MITNC-1.0"
+            f"DIVIhud {VERSION} Public - TD2 Dynamic Polish / 3D Holo Scan / Rajdhani (SIL OFL 1.1) / 183 TD2 Audio Clips / MITNC-1.1"
         )
         changelog_en = (
-            f"# {VERSION} (DIVIhud Public)\n\n"
+            "# 2.8.10 (DIVIhud Public)\n\n"
+            "- **[P0 Fix] ESC Solo Return-to-Ship / World-Unload Crash (A-1–A-7)**: fixed crashes when returning to ship alone via ESC and during world unload.\n"
+            "- **[P0 Fix] `maybe_register` Ordering & Strict Mission Gate**: corrected registration order and enforced a strict mission gate.\n"
+            "- **[P1 Perf] `players` Reuse 20Hz→3Hz**: reduced `players` collection from 20Hz to 3Hz with reuse.\n"
+            "- **[P1 Perf] Monster-Wave Priority Clipping (≥16)**: priority clipping when monster waves reach 16+.\n"
+            "- **[P1 Perf] Far-Strike Culling (≥120m)**: excluded strikes beyond 120m.\n"
+            "- **[P1 Perf] `cue.lua` Frame-Sliced Async Upload & `sfx no_free_voice` Throttle**: frame-sliced async upload in cue.lua plus throttled sfx no_free_voice.\n"
+            "- **[License] MITNC-1.0 → MITNC-1.1**: upgraded license to MITNC-1.1 (No Capture License).\n\n"
+            "# 2.8.9 (DIVIhud Public)\n\n"
             "- **[P0 Perf] Decoupled Active Camera Validation**: `M.get_camera()` now validates the cached camera "
             "handle via 1x `World.debug_camera_pose` + 1x `Camera.world_pose` per frame (zero `units_by_resource` "
             "and zero 41-camera enumeration on steady frames; rescans only on world change, pose mismatch, or 1.0s check).\n"
@@ -453,7 +461,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
             "README.md": (ROOT / "README_PUBLIC.md").read_bytes(),
             "POI_LIST.md": (ROOT / "POI_LIST.md").read_bytes(),
             "CHANGELOG.md": changelog_en.encode("utf-8"),
-            "licenses/MITNC-1.0.txt": mitnc_bytes,
+            "licenses/MITNC-1.1.txt": mitnc_bytes,
             "licenses/HolographicHUD-scan-shader-AUTH.txt": holo_auth_bytes,
             "licenses/Pixel-Tactical-HUD.txt": (ROOT / "reference/Pixel-Tactical-HUD.txt").read_bytes(),
             "licenses/OFL.txt": ofl_license.read_bytes(),
@@ -461,7 +469,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
     else:
         manifest["Name"] = f"DIVIhud {VERSION} (MDL3)"
         manifest["Description"] = (
-            "TD2 动态细节、3D 全息扫描与深度性能优化版（纯 Lua 5.1 + MITNC-1.0）："
+            "TD2 动态细节、3D 全息扫描与深度性能优化版（纯 Lua 5.1 + MITNC-1.1）："
             "友伤误判热修禁用、石焚器图标分离、活跃相机句柄轻校验（告别每帧扫 41 相机）、"
             "零闭包向量取值与 `arc` 零分配裁剪/罗盘 4 点针孔基底缓存、`scan3d` 去重查相机与脏检查/空闲休眠、"
             "移除局内强制全量 GC、新增「性能预设（平衡/低开销）」与 `debug_log` 10s 性能统计；"
@@ -469,9 +477,17 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
             "鸣谢 @Ahkmenrah（HolographicHUD，https://space.bilibili.com/473858473?spm_id_from=333.40164.0.0）授权 `scan_root` 着色器及提供架构参考。"
             "需要 MDL3.6 3.6.0-dev.1 和 HD2 Data Hub 0.7.5。"
         )
-        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · 深度性能优化 / 低开销预设 / 3D全息扫描波 / 183条SHD音频 / MITNC-1.0"
+        manifest["Options"][0]["Description"] = f"DIVIhud {VERSION} · 深度性能优化 / 低开销预设 / 3D全息扫描波 / 183条SHD音频 / MITNC-1.1"
         changelog_zh = (
-            f"# {VERSION} (DIVIhud)\n\n"
+            "# 2.8.10 (DIVIhud)\n\n"
+            "- **[P0 修复] ESC 独自返回飞船 / 卸载世界崩溃（A-1～A-7）**：修复 ESC 独自返回飞船及卸载世界时的崩溃。\n"
+            "- **[P0 修复] `maybe_register` 顺序与严格任务门控**：修正注册顺序并强制严格任务门控。\n"
+            "- **[P1 性能] `players` 复用 20Hz→3Hz**：将 players 采集频率从 20Hz 降至 3Hz 并复用。\n"
+            "- **[P1 性能] 怪潮 ≥16 优先级裁剪**：怪潮数量达到 16+ 时优先级裁剪。\n"
+            "- **[P1 性能] 远距 ≥120m 打击剔除**：剔除 120m 以外的打击。\n"
+            "- **[P1 性能] `cue.lua` 分帧异步上传与 `sfx no_free_voice` 节流**：cue.lua 分帧异步上传并节流 sfx no_free_voice。\n"
+            "- **[协议] MITNC-1.0 → MITNC-1.1**：升级至 MITNC-1.1（No Capture License）。\n\n"
+            "# 2.8.9 (DIVIhud)\n\n"
             "深度性能优化版（洁净室重写，保持 `2.8.8` 全部已验收视觉与功能默认零回退）：\n"
             "- **[P0] 活跃相机句柄轻校验**：`M.get_camera()` 将“校验已缓存句柄实时姿态”与“重扫 41 个相机列表”彻底解耦，平时每帧仅 1 次 `debug_camera_pose` + 1 次 `Camera.world_pose`（零 `units_by_resource`、零滞后），仅切世界/失效/1.0s 兜底才重扫。\n"
             "- **[P0] 罗盘 4 点针孔基底 + `arc` 零分配裁剪**：脚底罗盘从每帧 52 次 `world_to_screen` 压至最多 4 次（静止帧 0 次），预计算三角函数表；`stroke_seg` 无交集快速直绘并复用裁剪缓冲，砍掉热路径表分配。\n"
@@ -524,7 +540,7 @@ def build(output=None, rebuild_voice=False, font_profile="borda"):
             "README.md": BORDA_README.read_bytes(),
             "兴趣点清单.md": BORDA_POI_LIST.read_bytes(),
             "CHANGELOG.md": (changelog_zh + base["CHANGELOG.md"].decode("utf-8")).encode("utf-8"),
-            "licenses/MITNC-1.0.txt": mitnc_bytes,
+            "licenses/MITNC-1.1.txt": mitnc_bytes,
             "licenses/HolographicHUD-scan-shader-AUTH.txt": holo_auth_bytes,
             "licenses/Pixel-Tactical-HUD.txt": (ROOT / "reference/Pixel-Tactical-HUD.txt").read_bytes(),
         }

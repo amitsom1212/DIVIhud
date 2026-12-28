@@ -7,7 +7,7 @@
 M3.pulse = {}
 do
     local Pulse = M3.pulse
-    local floor, min, max, abs, sqrt = math.floor, math.min, math.max, math.abs, math.sqrt
+    local floor, min, max, abs, sqrt, huge = math.floor, math.min, math.max, math.abs, math.sqrt, math.huge
 
     local PULSE_ORANGE = { 216, 100, 42 }   -- #D8642A primary wave
     local PULSE_AMBER  = { 242, 162, 74 }   -- warm amber secondary wave
@@ -35,6 +35,11 @@ do
     Pulse.WAVE_INTERVAL = 3.55
     Pulse.WAVE_GAINS = { 1.00, 0.78, 0.56, 0.45, 0.38 }
     Pulse.RING_FLASH_DUR = 0.22
+    -- Incoming enemy swarm priority: above this count, cap lock brackets by
+    -- tier desc / distance asc so MDL3.gui never blows the ~789 element ceiling.
+    Pulse.HORDE_THRESHOLD = 16
+    Pulse.HORDE_MAX_BRACKETS = 6
+    Pulse.HORDE_MAX_BRACKETS_LOW = 4
 
     local st = {
         wave_t0 = nil,
@@ -53,6 +58,14 @@ do
         last_poll = -999,
         me_pos = nil,
         reveal_map = {},
+        -- Reused hot-path buffers (zero allocation per poll / per draw):
+        corners = {
+            { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 },
+        },
+        cands = {},
+        last_drawn_brackets = 0,
+        horde_active = false,
+        horde_cap = Pulse.HORDE_MAX_BRACKETS,
     }
 
     function Pulse.reset()
@@ -71,6 +84,8 @@ do
         st.last_poll = -999
         st.me_pos = nil
         st.reveal_map = {}
+        st.last_drawn_brackets = 0
+        st.horde_active = false
         for i = #st.entities, 1, -1 do st.entities[i] = nil end
         if M3.scan3d and type(M3.scan3d.stop) == 'function' then
             pcall(M3.scan3d.stop)
@@ -79,6 +94,16 @@ do
 
     function Pulse.state()
         return st
+    end
+
+    -- Lightweight counter surface for horde-priority regression assertions.
+    function Pulse.stats()
+        return {
+            last_drawn_brackets = st.last_drawn_brackets,
+            horde_active = st.horde_active,
+            horde_cap = st.horde_cap,
+            ent_n = st.ent_n,
+        }
     end
 
     -- 2.8.6 reveal tracking: one first_seen timestamp per enemy key, auto-pruned after 3.2s.
@@ -143,8 +168,10 @@ do
         return fallback_enemy_name()
     end
 
+    local NAME_CANDS = {}
     local function friendly_enemy_name(e)
-        local cands = { e.name, e.display_name }
+        local cands = NAME_CANDS
+        cands[1], cands[2] = e.name, e.display_name
         for i = 1, 2 do
             local nm = cands[i]
             if type(nm) == 'string' and nm ~= '' and nm ~= '敌人' and nm ~= 'HOSTILE' and #nm <= 24 then
@@ -228,7 +255,8 @@ do
         return fire(now, count, silent)
     end
 
-    -- Reads D.entities (5Hz baseline, temporary 10Hz burst during scan window) + D.marks()
+    -- Reads D.entities (2Hz baseline, temporary 5Hz burst during scan window;
+    -- low preset relaxes baseline to 1.5Hz) + D.marks()
     function Pulse.poll(d0, me_pos, now, force_burst)
         if CFG.pulse_scan == false then
             if st.rate_active and type(d0) == 'table' and type(d0.set_rate) == 'function' then
@@ -241,26 +269,30 @@ do
         advance_waves(now)
         if type(d0) ~= 'table' or type(d0.entities) ~= 'function' then return 0 end
         local burst = force_burst or (now < st.burst_until)
-        local interval = burst and 0.10 or 0.20
+        local low = (CFG.perf_preset == 'low')
+        local interval = burst and 0.20 or (low and 0.67 or 0.50)
         if now - st.last_poll < interval then return st.ent_n end
         st.last_poll = now
 
+        local rate = burst and 5 or (low and 1.5 or 2)
         if type(d0.set_rate) == 'function' then
             if burst and not st.rate_active then
-                pcall(d0.set_rate, 'entities', 10, 'divihud_pulse')
+                pcall(d0.set_rate, 'entities', 5, 'divihud_pulse')
                 st.rate_active = true
             elseif not burst and st.rate_active then
-                pcall(d0.set_rate, 'entities', 5, 'divihud_pulse')
+                pcall(d0.set_rate, 'entities', rate, 'divihud_pulse')
                 st.rate_active = false
+            elseif burst and st.rate_active then
+                pcall(d0.set_rate, 'entities', 5, 'divihud_pulse')
             end
         end
 
         local mpx = type(me_pos) == 'table' and tonumber(me_pos.x) or nil
         local mpy = type(me_pos) == 'table' and tonumber(me_pos.y) or nil
         local mpz = type(me_pos) == 'table' and tonumber(me_pos.z) or nil
-        local ok_cam = (mpx and mpy and mpz)
-        if ok_cam then
-            st.me_pos = { mpx, mpy, mpz }
+        if mpx and mpy and mpz then
+            if not st.me_pos then st.me_pos = {} end
+            st.me_pos[1], st.me_pos[2], st.me_pos[3] = mpx, mpy, mpz
         elseif type(st.me_pos) == 'table' then
             mpx, mpy, mpz = tonumber(st.me_pos[1]), tonumber(st.me_pos[2]), tonumber(st.me_pos[3])
         end
@@ -368,9 +400,7 @@ do
         end
 
         -- 2. 4-corner micro square bracket (with subtle dark backing)
-        local corners = {
-            { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 },
-        }
+        local corners = st.corners
         for ci = 1, 4 do
             local cx, cy = sx + corners[ci][1] * br, sy + corners[ci][2] * br
             local hx, vy = -corners[ci][1] * arm, -corners[ci][2] * arm
@@ -537,26 +567,78 @@ do
         end
 
         -- 2. Fig.2 enemy lock brackets: 4-corner micro square + 1px vertical stem + overhead caret (max 8)
+        --    Horde mode (active enemy count >= HORDE_THRESHOLD): prioritize by tier desc,
+        --    then distance asc, capped at HORDE_MAX_BRACKETS (4 on low preset) to protect
+        --    the MDL3.gui ~789 layer ceiling. `st.cands` is reused across frames.
+        st.last_drawn_brackets = 0
+        st.horde_active = false
         if type(list) == 'table' and #list > 0 and type(project_fn) == 'function' then
             prune_reveal(now)
-            local shown = 0
-            for i = 1, #list do
-                if shown >= Pulse.MAX_MARKERS then break end
-                local e = list[i]
-                if e and (not e.t or (now - e.t) < 2.6) then
+            local count = #list
+            local horde = count >= Pulse.HORDE_THRESHOLD
+            local limit = Pulse.MAX_MARKERS
+            st.horde_cap = (CFG.perf_preset == 'low') and Pulse.HORDE_MAX_BRACKETS_LOW or Pulse.HORDE_MAX_BRACKETS
+            if horde then
+                st.horde_active = true
+                limit = st.horde_cap
+                local cands = st.cands
+                local cn = 0
+                for i = 1, count do
+                    local e = list[i]
+                    if e and (not e.t or (now - e.t) < 2.6) then
+                        cn = cn + 1
+                        local slot = cands[cn]
+                        if not slot then slot = {}; cands[cn] = slot end
+                        slot.e = e
+                        slot.i = i
+                        slot.tier = Pulse.enemy_tier(e)
+                        slot.dist = tonumber(e.dist) or huge
+                    end
+                end
+                for i = cn + 1, #cands do cands[i] = nil end
+                table.sort(cands, function(a, b)
+                    if a.tier ~= b.tier then return a.tier > b.tier end
+                    if a.dist ~= b.dist then return a.dist < b.dist end
+                    return a.i < b.i
+                end)
+                local shown = 0
+                for i = 1, min(cn, limit) do
+                    local cand = cands[i]
+                    local e = cand.e
                     local sx, sy = project_fn(e.x, e.y, (e.z or 0) + 1.35)
                     if sx and sy and sx > 12 and sx < M3.sw - 12 and sy > 12 and sy < M3.sh - 12 then
-                        shown = shown + 1
                         local fade = e.t and max(0, min(1, 1 - (now - e.t) / 2.6)) or 1
                         local ma = floor(240 * fade * op)
                         if ma > 6 then
-                            local tier = Pulse.enemy_tier(e)
+                            shown = shown + 1
                             local rage = reveal_age(e, now)
-                            draw_lock_bracket(sx, sy, s, tier, tier_color(tier), ma, tonumber(e.dist),
-                                rage, i, friendly_enemy_name(e))
+                            draw_lock_bracket(sx, sy, s, cand.tier, tier_color(cand.tier), ma, tonumber(e.dist),
+                                rage, cand.i, friendly_enemy_name(e))
                         end
                     end
                 end
+                st.last_drawn_brackets = shown
+            else
+                local shown = 0
+                for i = 1, count do
+                    if shown >= limit then break end
+                    local e = list[i]
+                    if e and (not e.t or (now - e.t) < 2.6) then
+                        local sx, sy = project_fn(e.x, e.y, (e.z or 0) + 1.35)
+                        if sx and sy and sx > 12 and sx < M3.sw - 12 and sy > 12 and sy < M3.sh - 12 then
+                            local fade = e.t and max(0, min(1, 1 - (now - e.t) / 2.6)) or 1
+                            local ma = floor(240 * fade * op)
+                            if ma > 6 then
+                                shown = shown + 1
+                                local tier = Pulse.enemy_tier(e)
+                                local rage = reveal_age(e, now)
+                                draw_lock_bracket(sx, sy, s, tier, tier_color(tier), ma, tonumber(e.dist),
+                                    rage, i, friendly_enemy_name(e))
+                            end
+                        end
+                    end
+                end
+                st.last_drawn_brackets = shown
             end
         end
 
